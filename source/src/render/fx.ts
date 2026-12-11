@@ -3,6 +3,7 @@
 // game fills each frame for bullets and pickups.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { toon, outlineMat, hullGeo } from './toon';
 
 const dummy = new THREE.Object3D();
@@ -53,14 +54,74 @@ interface Star { x: number; y: number; z: number; vx: number; vy: number; vz: nu
 interface Bit { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; c: number; s: number; rx: number; ry: number }
 interface Puff { x: number; y: number; z: number; life: number; max: number; s: number; c: number; rise: number }
 interface Ring { m: THREE.Mesh; life: number; max: number; r0: number; r1: number }
+interface Decal { x: number; z: number; yaw: number; s: number; life: number; max: number; c: number; grow: number }
+interface Twinkle { x: number; y: number; z: number; vy: number; life: number; max: number; s: number; c: number; spin: number }
+
+/** A wobbly candy splat shape for the floor (flat, facing up). */
+function splatGeo(): THREE.BufferGeometry {
+  const sh = new THREE.Shape(), n = 22;
+  for (let i = 0; i <= n; i++) {
+    const a = i / n * Math.PI * 2, r = 0.78 + 0.22 * Math.sin(a * 5 + 1.3) * Math.sin(a * 3 + 0.4);
+    if (i === 0) sh.moveTo(Math.cos(a) * r, Math.sin(a) * r); else sh.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  const parts: THREE.BufferGeometry[] = [new THREE.ShapeGeometry(sh)];
+  // a few droplets thrown out round the edge
+  for (const [a, d, r] of [[0.4, 1.25, 0.16], [1.9, 1.3, 0.12], [3.1, 1.2, 0.18], [4.4, 1.35, 0.1], [5.5, 1.22, 0.14]]) {
+    const c = new THREE.CircleGeometry(r, 10); c.translate(Math.cos(a) * d, Math.sin(a) * d, 0); parts.push(c);
+  }
+  const g = mergeGeometries(parts.map(p => p.index ? p.toNonIndexed() : p))!;
+  g.rotateX(-Math.PI / 2);
+  return g;
+}
+
+/** A small mouse paw print: a pad and four toes, flat. */
+function pawGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const pad = new THREE.CircleGeometry(1, 14); pad.scale(0.075, 0.09, 1); pad.translate(0, -0.03, 0); parts.push(pad);
+  for (const [x, y] of [[-0.075, 0.07], [-0.028, 0.105], [0.028, 0.105], [0.075, 0.07]]) { const t = new THREE.CircleGeometry(0.026, 8); t.translate(x, y, 0); parts.push(t); }
+  const g = mergeGeometries(parts.map(p => p.toNonIndexed()))!;
+  g.rotateX(-Math.PI / 2);
+  return g;
+}
+
+/** A soft four-point twinkle (for sparkles), white so instance colours tint it. */
+function twinkleTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 30); grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(0.25, 'rgba(255,255,255,0.55)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.beginPath(); g.moveTo(32, 1); g.quadraticCurveTo(36, 28, 63, 32); g.quadraticCurveTo(36, 36, 32, 63); g.quadraticCurveTo(28, 36, 1, 32); g.quadraticCurveTo(28, 28, 32, 1); g.fill();
+  g.beginPath(); g.arc(32, 32, 7, 0, Math.PI * 2); g.fillStyle = '#fff'; g.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const SPRINKLES = [0xff6f9a, 0xffd23f, 0x7bd4ff, 0x9be36a, 0xc59bff, 0xffffff, 0xff9a5c];
 
 export class Fx {
   group = new THREE.Group();
   private stars: Star[] = []; private bits: Bit[] = []; private puffs: Puff[] = []; private rings: Ring[] = [];
   private starPool: Pool; private bitPool: Pool; private puffPool: Pool;
   private ringFree: THREE.Mesh[] = [];
+  private splats: Decal[] = []; private prints: Decal[] = []; private twinkles: Twinkle[] = []; private sprinkles: Bit[] = [];
+  private splatPool: Pool; private printPool: Pool; private twinklePool: Pool; private sprinklePool: Pool;
+  /** colour of paw prints and roll scuffs on this area's floor */
+  printColour = 0x3a5a2a;
   constructor(scene: THREE.Scene, private camera: THREE.Camera) {
     scene.add(this.group);
+    // floor decals: candy splats where critters pop, paw prints behind Biscuit
+    const decalMat = (o: number) => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: o, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.splatPool = new Pool(splatGeo(), decalMat(0.78), 90, this.group);
+    this.splatPool.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(90 * 3).fill(1), 3);
+    this.splatPool.mesh.renderOrder = 0;
+    this.printPool = new Pool(pawGeo(), decalMat(0.22), 80, this.group);
+    this.printPool.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(80 * 3).fill(1), 3);
+    this.twinklePool = new Pool(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: twinkleTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }), 140, this.group);
+    this.twinklePool.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(140 * 3).fill(1), 3);
+    this.twinklePool.mesh.renderOrder = 6;
+    const spr = new THREE.CapsuleGeometry(0.035, 0.12, 2, 6);
+    this.sprinklePool = new Pool(spr, toon(0xffffff, { rim: false }), 300, this.group);
+    this.sprinklePool.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(300 * 3).fill(1), 3);
     this.starPool = new Pool(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: starTexture(), transparent: true, alphaTest: 0.4, depthWrite: false, fog: false }), 160, this.group);
     this.starPool.mesh.renderOrder = 5;
     const bitMat = toon(0xffffff);
@@ -93,7 +154,42 @@ export class Fx {
     }
     this.puff(x, y + 0.3, z, 0.6 * size, 0xfff6ea);
     this.hitStars(x, y + 0.5, z, 2);
+    this.sprinkle(x, y + 0.3, z, Math.round(8 * Math.min(2.5, size)), Math.sqrt(size));
+    this.splat(x, z, colour, 0.55 * size + 0.25);
   }
+
+  /** Sugar sprinkles: little rainbow rods that bounce and settle. */
+  sprinkle(x: number, y: number, z: number, n: number, k = 1): void {
+    for (let i = 0; i < n; i++) {
+      if (this.sprinkles.length > 290) this.sprinkles.shift();
+      const a = Math.random() * Math.PI * 2, sp = (1.5 + Math.random() * 4) * k;
+      this.sprinkles.push({ x, y, z, vx: Math.cos(a) * sp, vy: 4 + Math.random() * 4, vz: Math.sin(a) * sp, life: 1.2 + Math.random() * 1.2, c: SPRINKLES[(Math.random() * SPRINKLES.length) | 0], s: 0.9 + Math.random() * 0.5, rx: Math.random() * 6, ry: Math.random() * 6 });
+    }
+  }
+
+  /** A jelly splat on the floor that fades after a few seconds. */
+  splat(x: number, z: number, colour: number, s: number): void {
+    if (this.splats.length >= 88) this.splats.shift();
+    this.splats.push({ x, z, yaw: Math.random() * Math.PI * 2, s, life: 0, max: 5 + Math.random() * 2, c: colour, grow: 0 });
+  }
+
+  /** One paw print. */
+  print(x: number, z: number, yaw: number, s = 1): void {
+    if (this.prints.length >= 78) this.prints.shift();
+    this.prints.push({ x, z, yaw, s, life: 0, max: 2.2, c: this.printColour, grow: 1 });
+  }
+
+  /** Soft pastel sparkles rising round a point (level up, pick-ups). */
+  sparkle(x: number, y: number, z: number, n: number, spread = 0.8, colours = SPRINKLES): void {
+    for (let i = 0; i < n; i++) {
+      if (this.twinkles.length > 135) this.twinkles.shift();
+      const a = Math.random() * Math.PI * 2, r = Math.random() * spread;
+      this.twinkles.push({ x: x + Math.cos(a) * r, y: y + (Math.random() - 0.3) * spread, z: z + Math.sin(a) * r, vy: 0.8 + Math.random() * 1.8, life: 0, max: 0.6 + Math.random() * 0.6, s: 0.25 + Math.random() * 0.3, c: colours[(Math.random() * colours.length) | 0], spin: (Math.random() - 0.5) * 6 });
+    }
+  }
+
+  /** Forget everything on the floor (new run or new area). */
+  clear(): void { this.splats.length = 0; this.prints.length = 0; this.sprinkles.length = 0; this.twinkles.length = 0; }
 
   puff(x: number, y: number, z: number, s: number, c = 0xffffff, life = 0.35, rise = 0.6): void {
     if (this.puffs.length > 110) this.puffs.shift();
@@ -139,6 +235,43 @@ export class Fx {
       pp.add(p.x, p.y + k * p.rise, p.z, p.s * (0.5 + k * 0.8) * (1 - k * k), undefined, p.c);
     }
     pp.end();
+    // sprinkles
+    const spp = this.sprinklePool; spp.begin();
+    for (let i = this.sprinkles.length - 1; i >= 0; i--) {
+      const b = this.sprinkles[i]; b.life -= dt;
+      if (b.life <= 0) { this.sprinkles.splice(i, 1); continue; }
+      b.vy -= 16 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      if (b.y < 0.04) { b.y = 0.04; b.vy *= -0.3; b.vx *= 0.5; b.vz *= 0.5; b.rx = Math.PI / 2; } else b.rx += dt * 10;
+      spp.add(b.x, b.y, b.z, b.s * Math.min(1, b.life * 2.5), e.set(b.rx, b.ry, 0), b.c);
+    }
+    spp.end();
+    // splats: pop out fast, sit, then shrink away
+    const sl = this.splatPool; sl.begin();
+    for (let i = this.splats.length - 1; i >= 0; i--) {
+      const d = this.splats[i]; d.life += dt;
+      if (d.life >= d.max) { this.splats.splice(i, 1); continue; }
+      const k = Math.min(1, d.life / 0.12), out = d.life > d.max - 1 ? (d.max - d.life) : 1;
+      sl.add(d.x, 0.035 + i * 0.0004, d.z, d.s * (0.6 + 0.4 * k) * out, e.set(0, d.yaw, 0), d.c);
+    }
+    sl.end();
+    const pr = this.printPool; pr.begin();
+    for (let i = this.prints.length - 1; i >= 0; i--) {
+      const d = this.prints[i]; d.life += dt;
+      if (d.life >= d.max) { this.prints.splice(i, 1); continue; }
+      const out = d.life > d.max - 0.6 ? (d.max - d.life) / 0.6 : 1;
+      pr.add(d.x, 0.04, d.z, d.s * out, e.set(0, d.yaw, 0), d.c);
+    }
+    pr.end();
+    const tw = this.twinklePool; tw.begin();
+    for (let i = this.twinkles.length - 1; i >= 0; i--) {
+      const s = this.twinkles[i]; s.life += dt;
+      if (s.life >= s.max) { this.twinkles.splice(i, 1); continue; }
+      s.y += s.vy * dt;
+      const k = s.life / s.max, sc = s.s * Math.sin(k * Math.PI) * (0.8 + 0.2 * Math.sin(s.life * 30));
+      const q = camQ.clone().multiply(new THREE.Quaternion().setFromEuler(e.set(0, 0, s.spin * s.life)));
+      tw.add(s.x, s.y, s.z, sc, q, s.c);
+    }
+    tw.end();
     for (let i = this.rings.length - 1; i >= 0; i--) {
       const r = this.rings[i]; r.life += dt;
       const k = r.life / r.max;

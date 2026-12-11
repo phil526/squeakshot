@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { toon, ownToon, outlineMat, hullGeo, outline } from './toon';
+import { toon, ownToon, outlineMat, hullGeo, outline, jelly } from './toon';
 import { KINDS, type Kind } from '../data';
 
 type V3 = [number, number, number];
@@ -36,16 +36,31 @@ function eyes(y: number, z: number, gap: number, size: number, angry = false): T
   return out;
 }
 
-function build(kind: Kind): { geo: THREE.BufferGeometry; hull: THREE.BufferGeometry } {
+/** Eyes squeezed shut, like > <, for the moment a critter is hit. */
+function ouchEyes(y: number, z: number, gap: number, size: number): THREE.BufferGeometry[] {
+  const out: THREE.BufferGeometry[] = [];
+  const rod = new THREE.CapsuleGeometry(0.16, 0.9, 2, 6);
+  for (const sx of [-1, 1]) {
+    for (const up of [1, -1]) out.push(part(rod, 0x1e1420, [sx * gap + sx * size * 0.12, y + up * size * 0.28, z + size * 0.35], [size * 0.55, size * 0.62, size * 0.5], [0, 0, (Math.PI / 2 - up * 0.55) * sx]));
+  }
+  return out;
+}
+
+interface Built { geo: THREE.BufferGeometry; hull: THREE.BufferGeometry; eyes: THREE.BufferGeometry; ouch: THREE.BufferGeometry; eyeY: number }
+
+function build(kind: Kind): Built {
   const K = KINDS[kind];
   const p: THREE.BufferGeometry[] = [];
+  const ey: THREE.BufferGeometry[] = [], oy: THREE.BufferGeometry[] = [];
+  let eyeY = 0.5;
+  const face = (y: number, z: number, gap: number, size: number, angry = false) => { ey.push(...eyes(y, z, gap, size, angry)); oy.push(...ouchEyes(y, z, gap, size)); eyeY = y; };
   let body: THREE.BufferGeometry[] = [];
   switch (kind) {
     case 'gummy': case 'mini': {
       const c = kind === 'mini' ? 0xff5a7a : K.colour, lt = kind === 'mini' ? 0xff9fb3 : 0xffc2d6;
       body = [part(SPH, c, [0, 0.42, 0], [0.5, 0.42, 0.5]), part(SPH_S, c, [-0.26, 0.8, -0.02], [0.13, 0.13, 0.1]), part(SPH_S, c, [0.26, 0.8, -0.02], [0.13, 0.13, 0.1])];
       p.push(...body, part(SPH, lt, [0, 0.32, 0.3], [0.32, 0.24, 0.2]));
-      p.push(...eyes(0.55, 0.38, 0.17, 0.12));
+      face(0.55, 0.38, 0.17, 0.12);
       p.push(part(SPH_S, 0x6a2236, [0, 0.4, 0.47], [0.07, 0.04, 0.03]));
       p.push(part(SPH_S, 0xff6f9a, [-0.32, 0.43, 0.33], [0.07, 0.04, 0.03], [0, -0.6, 0]), part(SPH_S, 0xff6f9a, [0.32, 0.43, 0.33], [0.07, 0.04, 0.03], [0, 0.6, 0]));
       break;
@@ -57,7 +72,7 @@ function build(kind: Kind): { geo: THREE.BufferGeometry; hull: THREE.BufferGeome
       p.push(part(SPH_S, 0xffffff, [-0.3, 0.88, -0.05], [0.26, 0.05, 0.15], [0, 0, 0.5]), part(SPH_S, 0xffffff, [0.3, 0.88, -0.05], [0.26, 0.05, 0.15], [0, 0, -0.5]));
       p.push(part(new THREE.ConeGeometry(0.07, 0.18, 8), 0x5a3a22, [0, 0.42, -0.52], [1, 1, 1], [-Math.PI / 2, 0, 0]));
       p.push(part(SPH_S, 0x5a3a22, [-0.12, 0.95, 0.22], [0.05, 0.05, 0.05]), part(SPH_S, 0x5a3a22, [0.12, 0.95, 0.22], [0.05, 0.05, 0.05]));
-      p.push(...eyes(0.52, 0.36, 0.15, 0.11));
+      face(0.52, 0.36, 0.15, 0.11);
       p.push(part(SPH_S, 0xff8a5c, [0, 0.38, 0.44], [0.05, 0.035, 0.03]));
       break;
     }
@@ -65,7 +80,7 @@ function build(kind: Kind): { geo: THREE.BufferGeometry; hull: THREE.BufferGeome
       body = [part(SPH, K.colour, [0, 0.48, 0], [0.62, 0.48, 0.6]), part(SPH_S, K.colour, [-0.24, 0.86, 0.2], [0.17, 0.15, 0.15]), part(SPH_S, K.colour, [0.24, 0.86, 0.2], [0.17, 0.15, 0.15])];
       p.push(...body, part(SPH, 0xc8f5b8, [0, 0.36, 0.32], [0.42, 0.26, 0.28]));
       p.push(part(SPH, 0x6a2236, [0, 0.42, 0.5], [0.4, 0.1, 0.16]), part(SPH_S, 0xff7d9e, [0, 0.38, 0.6], [0.16, 0.05, 0.08]));
-      p.push(...eyes(0.9, 0.3, 0.24, 0.11));
+      face(0.9, 0.3, 0.24, 0.11);
       break;
     }
     case 'spitter': {
@@ -74,7 +89,7 @@ function build(kind: Kind): { geo: THREE.BufferGeometry; hull: THREE.BufferGeome
       p.push(part(new THREE.CylinderGeometry(0.11, 0.15, 0.3, 14), 0xf07c34, [0, 0.42, 0.52], [1, 1, 1], [Math.PI / 2, 0, 0]));
       p.push(part(new THREE.CylinderGeometry(0.075, 0.075, 0.02, 12), 0x5a2414, [0, 0.42, 0.675], [1, 1, 1], [Math.PI / 2, 0, 0]));
       p.push(part(SPH_S, 0x6cc04a, [0.05, 1.05, 0], [0.2, 0.05, 0.1], [0, 0, 0.4]), part(new THREE.CylinderGeometry(0.02, 0.025, 0.14, 6), 0x4a8a2a, [0, 0.98, 0], [1, 1, 1]));
-      p.push(...eyes(0.7, 0.38, 0.17, 0.11, true));
+      face(0.7, 0.38, 0.17, 0.11, true);
       break;
     }
     case 'bruiser': {
@@ -83,46 +98,58 @@ function build(kind: Kind): { geo: THREE.BufferGeometry; hull: THREE.BufferGeome
       p.push(part(new THREE.ConeGeometry(0.16, 0.42, 12), 0xfff1d6, [-0.5, 1.85, 0.05], [1, 1, 1], [0, 0, 0.35]), part(new THREE.ConeGeometry(0.16, 0.42, 12), 0xfff1d6, [0.5, 1.85, 0.05], [1, 1, 1], [0, 0, -0.35]));
       p.push(part(SPH, 0x4a1e3a, [0, 0.72, 0.98], [0.36, 0.12, 0.1]));
       p.push(part(new THREE.ConeGeometry(0.06, 0.12, 6), 0xffffff, [-0.14, 0.8, 1.04], [1, 1, 1], [Math.PI, 0, 0]), part(new THREE.ConeGeometry(0.06, 0.12, 6), 0xffffff, [0.14, 0.8, 1.04], [1, 1, 1], [Math.PI, 0, 0]));
-      p.push(...eyes(1.28, 0.8, 0.34, 0.2, true));
+      face(1.28, 0.8, 0.34, 0.2, true);
       break;
     }
   }
-  return { geo: mergeGeometries(p)!, hull: hullGeo(mergeGeometries(body)!) };
+  return { geo: mergeGeometries(p)!, hull: hullGeo(mergeGeometries(body)!), eyes: mergeGeometries(ey)!, ouch: mergeGeometries(oy)!, eyeY };
 }
 
-export interface CritterView { kind: Kind; x: number; y: number; z: number; yaw: number; sx: number; sy: number; flash: number }
+export interface CritterView { kind: Kind; x: number; y: number; z: number; yaw: number; sx: number; sy: number; flash: number; blink?: number }
 
 const MAX = 260;
 const dummy = new THREE.Object3D();
 const white = new THREE.Color();
+const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+const eyeM = new THREE.Matrix4(), sM = new THREE.Matrix4(), tM = new THREE.Matrix4();
 
 export class Critters {
   group = new THREE.Group();
-  private meshes = new Map<Kind, { body: THREE.InstancedMesh; ink: THREE.InstancedMesh; n: number }>();
+  private meshes = new Map<Kind, { body: THREE.InstancedMesh; ink: THREE.InstancedMesh; eyes: THREE.InstancedMesh; ouch: THREE.InstancedMesh; eyeY: number; n: number; no: number }>();
   private shadows: THREE.InstancedMesh;
   private ns = 0;
 
   constructor() {
-    const mat = toon(0xffffff, { vertexColors: true });
+    // the bodies are glossy jelly (a hard candy highlight and a soft glow through the edges); faces are plain toon
+    const mat = jelly();
+    const faceMat = toon(0xffffff, { vertexColors: true });
     for (const k of Object.keys(KINDS) as Kind[]) {
-      const { geo, hull } = build(k);
-      const body = new THREE.InstancedMesh(geo, mat, MAX);
+      const b = build(k);
+      const body = new THREE.InstancedMesh(b.geo, mat, MAX);
       body.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3).fill(1), 3);
       body.castShadow = false; body.frustumCulled = false;
-      const ink = new THREE.InstancedMesh(hull, outlineMat(0.035), MAX); ink.frustumCulled = false;
-      body.count = ink.count = 0;
-      this.group.add(body, ink);
-      this.meshes.set(k, { body, ink, n: 0 });
+      const ink = new THREE.InstancedMesh(b.hull, outlineMat(0.035), MAX); ink.frustumCulled = false;
+      const eyes = new THREE.InstancedMesh(b.eyes, faceMat, MAX); eyes.frustumCulled = false;
+      const ouch = new THREE.InstancedMesh(b.ouch, faceMat, MAX); ouch.frustumCulled = false;
+      body.count = ink.count = eyes.count = ouch.count = 0;
+      this.group.add(body, ink, eyes, ouch);
+      this.meshes.set(k, { body, ink, eyes, ouch, eyeY: b.eyeY, n: 0, no: 0 });
     }
-    const sg = new THREE.CircleGeometry(1, 20); sg.rotateX(-Math.PI / 2);
-    this.shadows = new THREE.InstancedMesh(sg, new THREE.MeshBasicMaterial({ color: 0x1d4a1a, transparent: true, opacity: 0.28, depthWrite: false }), MAX + 40);
+    // soft contact shadows: a blurred round blob, darkest in the middle
+    const sg = new THREE.CircleGeometry(1, 24); sg.rotateX(-Math.PI / 2);
+    const sc = document.createElement('canvas'); sc.width = sc.height = 64;
+    const g2 = sc.getContext('2d')!, grd = g2.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(0.55, 'rgba(255,255,255,0.75)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
+    g2.fillStyle = grd; g2.fillRect(0, 0, 64, 64);
+    const st = new THREE.CanvasTexture(sc);
+    this.shadows = new THREE.InstancedMesh(sg, new THREE.MeshBasicMaterial({ color: 0x1d4a1a, alphaMap: st, transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), MAX + 40);
     this.shadows.frustumCulled = false; this.shadows.renderOrder = -1;
     this.group.add(this.shadows);
   }
 
   setShadow(c: number): void { (this.shadows.material as THREE.MeshBasicMaterial).color.setHex(c); }
 
-  begin(): void { for (const m of this.meshes.values()) m.n = 0; this.ns = 0; }
+  begin(): void { for (const m of this.meshes.values()) { m.n = 0; m.no = 0; } this.ns = 0; }
 
   add(v: CritterView): void {
     const m = this.meshes.get(v.kind)!;
@@ -135,6 +162,13 @@ export class Critters {
     m.ink.setMatrixAt(m.n, dummy.matrix);
     const f = 1 + v.flash * 1.6;
     m.body.setColorAt(m.n, white.setRGB(f, f, f));
+    // the face: squeezed shut while it smarts, otherwise open (and now and then a blink)
+    if (v.flash > 0.3) { m.ouch.setMatrixAt(m.no++, dummy.matrix); m.eyes.setMatrixAt(m.n, hidden); }
+    else {
+      const bl = v.blink ?? 1;
+      if (bl < 1) { eyeM.makeTranslation(0, m.eyeY, 0).multiply(sM.makeScale(1, bl, 1)).multiply(tM.makeTranslation(0, -m.eyeY, 0)); m.eyes.setMatrixAt(m.n, eyeM.premultiply(dummy.matrix)); }
+      else m.eyes.setMatrixAt(m.n, dummy.matrix);
+    }
     m.n++;
     this.shadow(v.x, v.z, KINDS[v.kind].r * v.sx * 1.05);
   }
@@ -147,8 +181,8 @@ export class Critters {
 
   end(): void {
     for (const m of this.meshes.values()) {
-      m.body.count = m.ink.count = m.n;
-      m.body.instanceMatrix.needsUpdate = m.ink.instanceMatrix.needsUpdate = true;
+      m.body.count = m.ink.count = m.eyes.count = m.n; m.ouch.count = m.no;
+      m.body.instanceMatrix.needsUpdate = m.ink.instanceMatrix.needsUpdate = m.eyes.instanceMatrix.needsUpdate = m.ouch.instanceMatrix.needsUpdate = true;
       if (m.body.instanceColor) m.body.instanceColor.needsUpdate = true;
     }
     this.shadows.count = this.ns; this.shadows.instanceMatrix.needsUpdate = true;

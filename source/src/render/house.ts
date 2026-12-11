@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { painted } from './paint';
 import { toon } from './toon';
 import type { AreaKey } from '../data';
 import { type World, ARENA_R, SPH, SPH_LO, rng, canvasTex, mesh } from './world';
@@ -193,11 +194,11 @@ function doorstep(w: World): void {
   w.setEnv({ bg: 0xa8d8f8, fog: [0xffe8d0, 80, 280], hemi: [0xfff0dc, 0x8ab05a, 1.1], sun: [0xffe2b8, 2.2], sunAt: [18, 24, 6], shadow: true });
   w.sky([0x4a9ae8, 0xa8d8f8, 0xffe4c4], 12);
   // lawn everywhere, a paved yard in front of the house
-  const lawn = new THREE.Mesh(new THREE.CircleGeometry(260, 64), toon(0xffffff, { map: grassTex(40), rim: false }));
+  const lawn = new THREE.Mesh(new THREE.CircleGeometry(260, 64), toon(0xa8dc88, { map: painted('grass', grassTex(40), 1.2), rim: false }));
   lawn.rotation.x = -Math.PI / 2; lawn.receiveShadow = true; lawn.userData.noOutline = true; G.add(lawn);
-  texPlane(G, 84, 92, paving(), [0, 0.02, -4], [-Math.PI / 2, 0, 0]);
+  texPlane(G, 84, 92, painted('paving', paving(), 0.5), [0, 0.02, -4], [-Math.PI / 2, 0, 0]);
   // the front of the house: brick wall, door, steps, windows with flower boxes
-  texPlane(G, 260, 120, wallpaper('#c8654a', '#f0dcc8', 'bricks', [14, 8]), [0, 60, -48], [0, 0, 0]);
+  texPlane(G, 260, 120, painted('bricks', wallpaper('#c8654a', '#f0dcc8', 'bricks', [14, 8]), 0.5), [0, 60, -48], [0, 0, 0]);
   const door = new THREE.Group(); door.position.set(0, 0, -47.6); G.add(door);
   door.add(mesh(box(19, 36, 1.2), 0xffffff, [0, 18, 0.2]));
   door.add(mesh(box(14, 29, 1.2), 0x2f8f8a, [0, 17, 0.8]));
@@ -290,7 +291,7 @@ function doorstep(w: World): void {
 function kitchen(w: World): void {
   const G = w.group, q = w.quality;
   w.setEnv({ bg: 0xfff6e8, fog: [0xfff1dc, 70, 190], hemi: [0xfff8ee, 0xc8a878, 1.25], sun: [0xfff0d6, 1.8], sunAt: [20, 26, 8], shadow: true });
-  room(G, tiles('#fff3dc', '#5cc8b8', '#e8dcc4', 2, 13), wallpaper('#fff0c8', '#f2c86a', 'dots', [10, 3]), 0xffffff, 0xfffaf0);
+  room(G, painted('kitchen', tiles('#fff3dc', '#5cc8b8', '#e8dcc4', 2, 13), 0.5), wallpaper('#fff0c8', '#f2c86a', 'dots', [10, 3]), 0xffffff, 0xfffaf0);
   // cupboards along the back wall with an oven in the middle
   const back = new THREE.Group(); back.position.set(0, 0, -W); G.add(back);
   for (let x = -44; x <= 44; x += 11) {
@@ -364,7 +365,7 @@ function kitchen(w: World): void {
 function toys(w: World): void {
   const G = w.group, q = w.quality;
   w.setEnv({ bg: 0xeaf4ff, fog: [0xdcecff, 70, 190], hemi: [0xf4f8ff, 0xd0a878, 1.2], sun: [0xfff4e0, 1.8], sunAt: [-20, 26, 8], shadow: true });
-  room(G, planks('#d9a56a', '#a8743e', 14), wallpaper('#9fd0ff', '#ffffff', 'stars', [8, 3]), 0xffffff, 0xf4f8ff);
+  room(G, painted('planks', planks('#d9a56a', '#a8743e', 14), 0.6), wallpaper('#9fd0ff', '#ffffff', 'stars', [8, 3]), 0xffffff, 0xf4f8ff);
   // a big round rainbow rug under the play space
   const rug = canvasTex(512, 512, g => {
     const cols = ['#ff7a8a', '#ffb05a', '#ffe066', '#8fe08f', '#7fd0ff', '#b49aff', '#ff9ad8'];
@@ -435,7 +436,7 @@ function toys(w: World): void {
 function bath(w: World): void {
   const G = w.group, q = w.quality;
   w.setEnv({ bg: 0xf4fbff, fog: [0xeaf6ff, 70, 190], hemi: [0xf8fcff, 0xa8d8e8, 1.3], sun: [0xffffff, 1.6], sunAt: [14, 28, 14], shadow: true });
-  room(G, tiles('#ffffff', '#c8f0e8', '#a8d0d8', 4, 14), wallpaper('#ffc8dc', '#ffffff', 'tilesTop', [8, 1]), 0xffffff, 0xffffff);
+  room(G, painted('bathtiles', tiles('#ffffff', '#c8f0e8', '#a8d0d8', 4, 14), 0.5), wallpaper('#ffc8dc', '#ffffff', 'tilesTop', [8, 1]), 0xffffff, 0xffffff);
   // the clawfoot bath, full of bubbles
   const tub = new THREE.Group(); tub.position.set(-14, 0, -W + 9); G.add(tub);
   const tubG = new THREE.CapsuleGeometry(1, 2, 8, 24); tubG.rotateZ(Math.PI / 2);
@@ -492,7 +493,7 @@ function bath(w: World): void {
 function cellar(w: World): void {
   const G = w.group, q = w.quality;
   w.setEnv({ bg: 0x1e1a28, fog: [0x241e30, 45, 135], hemi: [0x9a96c0, 0x3a3030, 0.75], sun: [0xffd9a0, 1.5], sunAt: [3, 30, 4], shadow: true });
-  room(G, concrete(), wallpaper('#6e6878', '#4a4452', 'stone', [10, 3]), 0x5a5462, 0x2a2434);
+  room(G, painted('concrete', concrete(), 0.7), wallpaper('#6e6878', '#4a4452', 'stone', [10, 3]), 0x5a5462, 0x2a2434);
   // the bare bulb on its cord, swinging a little, with a warm light
   const bulb = new THREE.Group(); bulb.position.set(0, H, -2); G.add(bulb); bulb.userData.keep = true;
   bulb.add(mesh(cyl(0.12, 0.12, 9, 6), 0x2a2a2a, [0, -4.5, 0])); bulb.add(mesh(cyl(0.7, 0.7, 1.2, 12), 0x5a5a5a, [0, -9.4, 0]));

@@ -9,6 +9,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { toon, outline, bakeStatic } from './toon';
 import type { AreaKey } from '../data';
 import { buildHouseArea } from './house';
+import { painted } from './paint';
+import { addLife } from './life';
 
 export const ARENA_R = 30;
 export interface Block { x: number; z: number; r: number }
@@ -87,6 +89,7 @@ export class World {
     } else {
       buildHouseArea(this, k);
     }
+    addLife(this, k);
   }
 
   setEnv(e: Env): void {
@@ -137,7 +140,7 @@ export class World {
       for (let i = 0; i < 90; i++) { g.fillStyle = r() > 0.5 ? 'rgba(140,220,90,0.35)' : 'rgba(92,180,62,0.35)'; g.beginPath(); g.ellipse(r() * 512, r() * 512, 20 + r() * 60, 14 + r() * 40, r() * 3, 0, Math.PI * 2); g.fill(); }
       for (let i = 0; i < 900; i++) { g.fillStyle = r() > 0.5 ? 'rgba(170,235,110,0.5)' : 'rgba(70,150,50,0.4)'; g.fillRect(r() * 512, r() * 512, 2, 5); }
     }, 22);
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(260, 64), toon(0xffffff, { map: tex, rim: false }));
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(260, 64), toon(0xa8dc88, { map: painted('grass', tex, 1.6), rim: false }));
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
     this.group.add(ground);
 

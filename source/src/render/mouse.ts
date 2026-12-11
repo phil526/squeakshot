@@ -5,8 +5,9 @@
 import * as THREE from 'three';
 import { toon, outline } from './toon';
 
-export const FUR = 0xc4b2a4;
-const BELLY = 0xf8ecdc, PINK = 0xf5a8b4, NOSE = 0xf2789a, EYE = 0x1e1420, SCARF = 0xe8453c, FOOT = 0xf2bdb4;
+// colours from the Nano Banana concept sheet (0.4.0): soft dove grey, cream belly and muzzle, rose pink ears and paws
+export const FUR = 0xa9a9ae;
+const BELLY = 0xf3ead8, PINK = 0xf4a3ac, NOSE = 0xf08aa0, EYE = 0x1a1418, SCARF = 0xe5484a, FOOT = 0xf2b0b4;
 
 const sphere = new THREE.SphereGeometry(1, 28, 20);
 const smallSphere = new THREE.SphereGeometry(1, 14, 10);
@@ -18,6 +19,17 @@ function blob(color: number, s: [number, number, number], p: [number, number, nu
   return m;
 }
 
+/** The toy cork popper (teal body, cream barrel, a cork in the end), built into `G`, with `muzzle` at its tip. */
+export function makePopper(G: THREE.Group, muzzle: THREE.Object3D): void {
+  const gb = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.2, 6, 14), toon(0x5ec9bd)); gb.rotation.x = Math.PI / 2; gb.castShadow = true; G.add(gb);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.24, 16), toon(0xf2e4c4)); barrel.rotation.x = Math.PI / 2; barrel.position.z = 0.24; barrel.castShadow = true; G.add(barrel);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.02, 8, 18), toon(0x5ec9bd)); ring.position.z = 0.36; G.add(ring);
+  const cork = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.052, 0.08, 12), toon(0xc8955a)); cork.rotation.x = Math.PI / 2; cork.position.z = 0.39; G.add(cork);
+  const grip = blob(0xf2e4c4, [0.045, 0.1, 0.06], [0, -0.1, -0.05]); grip.rotation.x = 0.35; G.add(grip);
+  const dial = blob(0xffffff, [0.035, 0.035, 0.02], [0.085, 0.02, 0], smallSphere); dial.rotation.y = Math.PI / 2; dial.userData.noOutline = true; G.add(dial);
+  muzzle.position.set(0, 0, 0.42); G.add(muzzle);
+}
+
 export interface MousePose {
   dt: number; speed: number; moving: boolean;
   roll: number;          // 0..1 through a roll, or -1
@@ -27,7 +39,10 @@ export interface MousePose {
   cheer?: boolean;
 }
 
-export class MouseModel {
+/** What the game needs from a hero model (the code-made one or the Tripo one). */
+export interface Hero { root: THREE.Group; gun: THREE.Group; muzzle: THREE.Object3D; update(p: MousePose): void }
+
+export class MouseModel implements Hero {
   root = new THREE.Group();
   private pivot = new THREE.Group();      // turns for the roll, about the middle of the body
   private body = new THREE.Group();       // bob and lean
@@ -50,15 +65,18 @@ export class MouseModel {
     this.body.position.y = -0.5;
 
     // body and belly
-    this.body.add(blob(FUR, [0.4, 0.44, 0.37], [0, 0.5, 0]));
-    const belly = blob(BELLY, [0.29, 0.33, 0.2], [0, 0.47, 0.2]); belly.userData.noOutline = true;
+    this.body.add(blob(FUR, [0.41, 0.45, 0.38], [0, 0.48, 0]));
+    this.body.add(blob(FUR, [0.13, 0.12, 0.14], [-0.17, 0.13, 0.02]), blob(FUR, [0.13, 0.12, 0.14], [0.17, 0.13, 0.02])); // stubby legs
+    const belly = blob(BELLY, [0.3, 0.35, 0.2], [0, 0.45, 0.21]); belly.userData.noOutline = true;
     this.body.add(belly);
     // scarf: a ring with a knot and two short tails
     const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.255, 0.075, 12, 28), toon(SCARF));
     scarf.rotation.x = Math.PI / 2; scarf.position.y = 0.86; scarf.scale.set(1, 0.95, 1); scarf.castShadow = true;
     this.body.add(scarf);
     const knot = blob(SCARF, [0.09, 0.08, 0.07], [0.16, 0.82, 0.19]); this.body.add(knot);
-    const flap = blob(SCARF, [0.06, 0.13, 0.04], [0.2, 0.7, 0.2]); flap.rotation.z = 0.5; this.body.add(flap);
+    const flap = blob(SCARF, [0.065, 0.16, 0.035], [0.15, 0.66, 0.27]); flap.rotation.z = 0.12; this.body.add(flap);
+    for (let i = 0; i < 4; i++) { const f = blob(SCARF, [0.011, 0.03, 0.011], [0.12 + i * 0.022, 0.49, 0.275], smallSphere); f.userData.noOutline = true; f.castShadow = false; this.body.add(f); }
+    { const d = blob(0xffffff, [0.016, 0.016, 0.008], [0.14, 0.7, 0.305], smallSphere); d.userData.noOutline = true; d.castShadow = false; this.body.add(d); const d2 = blob(0xffffff, [0.016, 0.016, 0.008], [0.165, 0.6, 0.3], smallSphere); d2.userData.noOutline = true; d2.castShadow = false; this.body.add(d2); }
     const spot = (x: number, y: number, z: number) => { const d = blob(0xffffff, [0.022, 0.022, 0.012], [x, y, z], smallSphere); d.userData.noOutline = true; d.castShadow = false; d.lookAt(d.position.clone().multiplyScalar(2).setY(y)); this.body.add(d); };
     spot(-0.12, 0.88, 0.29); spot(0.06, 0.86, 0.31); spot(-0.25, 0.85, 0.14); spot(0.27, 0.87, 0.1);
 
@@ -69,22 +87,26 @@ export class MouseModel {
 
     // head
     const H = this.head; H.position.set(0, 1.14, 0.02); this.body.add(H);
-    H.add(blob(FUR, [0.4, 0.355, 0.36], [0, 0, 0]));
+    H.add(blob(FUR, [0.42, 0.36, 0.37], [0, 0, 0]));
+    // the fluffy bits from the sheet: a little tuft on top and fur points at the cheeks
+    for (const [x, z, r] of [[-0.05, 0.02, 0.35], [0.03, 0.0, -0.1], [0.1, -0.03, -0.45]] as [number, number, number][]) { const t = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.14, 8), toon(FUR)); t.position.set(x, 0.36, z); t.rotation.set(-0.2, 0, r); t.castShadow = true; H.add(t); }
+    for (const sx of [-1, 1]) for (const [y, r] of [[-0.02, 0.9], [-0.1, 1.2]] as [number, number][]) { const t = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.12, 8), toon(FUR)); t.position.set(sx * 0.405, y, 0.06); t.rotation.set(0, 0, -sx * (Math.PI / 2 + (r - 1))); t.castShadow = true; H.add(t); }
     const muzzle = blob(BELLY, [0.2, 0.14, 0.17], [0, -0.07, 0.25]); muzzle.userData.noOutline = true; H.add(muzzle);
     const nose = blob(NOSE, [0.058, 0.048, 0.05], [0, -0.03, 0.415], smallSphere); nose.userData.noOutline = true; H.add(nose);
     const noseShine = blob(0xffffff, [0.016, 0.012, 0.01], [-0.016, -0.012, 0.462], smallSphere); noseShine.userData.noOutline = true; noseShine.castShadow = false; H.add(noseShine);
     const smile = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.011, 6, 14, Math.PI), toon(0x5a2b2b, { rim: false }));
     smile.position.set(0, -0.12, 0.39); smile.rotation.set(0.25, 0, Math.PI); smile.userData.noOutline = true; H.add(smile);
     for (const sx of [-1, 1]) {
-      const eye = blob(EYE, [0.074, 0.098, 0.05], [sx * 0.14, 0.05, 0.285]); eye.rotation.y = sx * 0.32; eye.userData.noOutline = true; H.add(eye); this.eyes.push(eye);
-      const hi = blob(0xffffff, [0.026, 0.03, 0.012], [sx * 0.14 + 0.02, 0.09, 0.33], smallSphere); hi.userData.noOutline = true; hi.castShadow = false; H.add(hi); this.eyes.push(hi);
-      const hi2 = blob(0xffffff, [0.012, 0.012, 0.008], [sx * 0.14 - 0.02, 0.015, 0.335], smallSphere); hi2.userData.noOutline = true; hi2.castShadow = false; H.add(hi2); this.eyes.push(hi2);
+      const brow = blob(0x6a6468, [0.045, 0.011, 0.01], [sx * 0.15, 0.185, 0.335], smallSphere); brow.rotation.z = -sx * 0.2; brow.userData.noOutline = true; brow.castShadow = false; H.add(brow);
+      const eye = blob(EYE, [0.092, 0.115, 0.06], [sx * 0.15, 0.04, 0.312]); eye.rotation.y = sx * 0.32; eye.userData.noOutline = true; H.add(eye); this.eyes.push(eye);
+      const hi = blob(0xffffff, [0.03, 0.034, 0.012], [sx * 0.15 + 0.025, 0.085, 0.366], smallSphere); hi.userData.noOutline = true; hi.castShadow = false; H.add(hi); this.eyes.push(hi);
+      const hi2 = blob(0xffffff, [0.014, 0.014, 0.008], [sx * 0.15 - 0.028, 0.0, 0.368], smallSphere); hi2.userData.noOutline = true; hi2.castShadow = false; H.add(hi2); this.eyes.push(hi2);
       const cheek = blob(PINK, [0.07, 0.042, 0.03], [sx * 0.235, -0.07, 0.25]); cheek.rotation.y = sx * 0.6; cheek.userData.noOutline = true; cheek.castShadow = false; H.add(cheek);
       // ears: a big round outer and a pink inner, on a hinge at the head
       const ear = sx < 0 ? this.earL : this.earR;
       ear.position.set(sx * 0.24, 0.24, -0.04); ear.rotation.z = -sx * 0.32; H.add(ear);
-      ear.add(blob(FUR, [0.25, 0.25, 0.07], [sx * 0.08, 0.17, 0]));
-      const inner = blob(PINK, [0.18, 0.18, 0.04], [sx * 0.08, 0.17, 0.035]); inner.userData.noOutline = true; ear.add(inner);
+      ear.add(blob(FUR, [0.27, 0.27, 0.07], [sx * 0.09, 0.19, 0]));
+      const inner = blob(PINK, [0.2, 0.2, 0.04], [sx * 0.09, 0.19, 0.04]); inner.userData.noOutline = true; ear.add(inner);
       // whiskers
       const pts: number[] = [];
       for (let i = 0; i < 3; i++) { const y = -0.05 - i * 0.03; pts.push(sx * 0.13, y, 0.36, sx * 0.36, y + 0.04 - i * 0.04, 0.32); }
@@ -101,14 +123,9 @@ export class MouseModel {
       arm.rotation.y = -sx * 0.45;
     }
 
-    // the cork popper: yellow body, teal barrel, a cork in the end
+    // the cork popper
     const G = this.gun; G.position.set(0, 0.68, 0.36); this.body.add(G);
-    const gb = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.2, 6, 14), toon(0xffc53d)); gb.rotation.x = Math.PI / 2; gb.castShadow = true; G.add(gb);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.24, 16), toon(0x2fb5a8)); barrel.rotation.x = Math.PI / 2; barrel.position.z = 0.24; barrel.castShadow = true; G.add(barrel);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.02, 8, 18), toon(0xe8453c)); ring.position.z = 0.36; G.add(ring);
-    const grip = blob(0xe8453c, [0.045, 0.1, 0.06], [0, -0.1, -0.05]); grip.rotation.x = 0.35; G.add(grip);
-    const dial = blob(0xffffff, [0.035, 0.035, 0.02], [0.085, 0.02, 0], smallSphere); dial.rotation.y = Math.PI / 2; dial.userData.noOutline = true; G.add(dial);
-    this.muzzle.position.set(0, 0, 0.42); G.add(this.muzzle);
+    makePopper(G, this.muzzle);
 
     // tail: a chain of shrinking beads that sways and curls
     for (let i = 0; i < 18; i++) {

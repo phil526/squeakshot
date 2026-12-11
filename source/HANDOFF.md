@@ -21,12 +21,26 @@ Toy Room (Mister Springles), Bathroom (Admiral Quackers), Basement (King Dustbun
 - audio.ts decodes them after the first tap (import.meta.glob, data: links read by hand) and swaps them in; the made-in-code
   sounds and tunes stay as the fallback. crumb, tick and chime stay made in code. Page ~4.6 MB of the 16 MB Claude-link cap.
 
+0.4.0 (11 Dec): Philip asked 10 visual ideas, then "Add all 10."
+1 Biscuit is a Tripo model: concept sheet made in Nano Banana (art in project files squeakshot/art/gemini), Tripo image-to-3D
+  Best Quality in his account (70 credits), cut to 13.7k tris + rigged by tools/blender/rig_biscuit.py (pip bpy, bind_mesh heat
+  weights). assets/models/biscuit.glb (no pictures) + biscuit.jpg (colour map), loaded by src/render/tripoMouse.ts and swapped in
+  when decoded (game.setHero); every bone is driven in code (run, ears, tail, roll, cheer, recoil, hurt); the popper follows a
+  paw vertex. `?codemouse` keeps the made-in-code mouse (render/mouse.ts), which is also the fallback.
+2 critters: jelly() material (toon.ts) with candy highlight, blinks, > < ouch eyes, squash on hop/hit, contact shadows.
+3 pops: sprinkles, floor splats, hit-stop (freeze-frame) on big kills. 4 per-gun muzzle effects, trails and camera kick.
+5 painted floors from Nano Banana in assets/tex (grass, kitchen, planks, bathtiles), made seamless by tools/tex/tileable.py,
+  loaded by render/paint.ts; concrete, paving and bricks are still the made-in-code canvases (add a jpg of that name to swap).
+6 render/life.ts: light shafts, dust motes, bees, butterflies, leaves, kitchen clock, bath drips + steam, toy-room nightlight.
+7+10 render/post.ts: depth blur, grade and vignette per area (GRADES; off with ?low or ?nopost).
+8 boss entrances: camera sweep + title card (ui.bossCard). 9 paw prints, roll dust, sparkles.
+
 - Build: `npm install && npm run build && node scripts/artifact.mjs out/squeakshot-artifact.html` (Claude link page).
-- Test switches: `?autostart`, `?god`, `?bot` (runs in circles), `?wave=N` (start at wave N with N-1 random cards), `?test` (fixed 1/30 s steps), `?xbox`, `?arcade`, `?low`.
+- Test switches: `?autostart`, `?god`, `?bot` (runs in circles), `?wave=N` (start at wave N with N-1 random cards), `?test` (fixed 1/30 s steps), `?xbox`, `?arcade`, `?low`, `?nopost`, `?codemouse`.
   `window.__sq` = { game, ui, input, audio, world, renderer, scene, camera }.
 - Code: src/game.ts (rules, guns, waves, boss, camera), src/data.ts (all tuning: critters, waves, guns, perks),
   src/render/mouse.ts (procedural hero + animation), src/render/critters.ts (instanced critters + boss model),
   src/render/world.ts + house.ts (the areas; static parts baked into 2 draw calls by toon.bakeStatic), src/render/fx.ts (gold hit stars,
   confetti, puffs, rings, instanced pools), src/render/toon.ts (cel shading, rim light, ink outlines), src/ui.ts + ui.css,
   src/input.ts (keyboard/mouse drag/touch/pad, Edge-on-Xbox keys), src/audio/audio.ts (ElevenLabs recordings since 0.3.0, made-in-code fallback).
-- Art is made in code (no bought art); sound + music are ElevenLabs (Philip's credits, 0.3.0). Arcade buttons = the Blender plate/round renders from Powder Panic.
+- Art: mostly made in code; Biscuit is a Tripo model and some floors are Nano Banana paintings (0.4.0); sound + music are ElevenLabs (Philip's credits, 0.3.0). Arcade buttons = the Blender plate/round renders from Powder Panic.
