@@ -1,4 +1,2 @@
-node_modules/
-dist/
-out/
-.cache/
+tools/audio/raw/
+tools/audio/rawm/
