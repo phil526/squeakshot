@@ -1,6 +1,8 @@
-// Sounds and music, all worked out in code when the game starts (no recordings yet): toy-gun pops, squishy hits,
-// candy pops, crumb blips, a level-up fanfare, Biscuit's squeak, and looping tunes (menu, meadow, house, toys, cellar,
-// boss) built from plucked marimba, bass, chords and light drums. The menu tick and three-bell chime are PALAX's.
+// Sounds and music. Since 0.3.0 the effects and the six tunes are ElevenLabs recordings (assets/audio/sfx and
+// assets/audio/music, made in the flow "Squeakshot sounds and music"); they are decoded after the first tap and swapped
+// in. Everything is also worked out in code here, as the fallback if a recording fails to decode: toy-gun pops,
+// squishy hits, candy pops, a level-up fanfare, Biscuit's squeak, and looping tunes. The crumb blip, the menu tick and
+// PALAX's three-bell chime stay made in code.
 
 import { type Buf, SR, amp, decay, fade, filt, fm, grains, hump, mix, noise, norm, osc, pluck, rng, slide } from './palaxdsp';
 import { menuTick, menuChime, CHIME_LEVEL } from './chimes';
@@ -9,6 +11,18 @@ export type Sfx = 'cork' | 'pea' | 'seed' | 'bubble' | 'rocket' | 'boom' | 'hit'
   'wave' | 'boss' | 'slam' | 'spit' | 'heal' | 'win' | 'lose' | 'tick' | 'chime' | 'bonk' | 'card';
 import type { Track } from '../data';
 export type { Track };
+
+const recorded = import.meta.glob('../../assets/audio/*/*.mp3', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+async function fetchBytes(u: string): Promise<ArrayBuffer> {
+  if (u.startsWith('data:')) {   // the single-file build inlines everything; Claude's page blocks fetch() on data: links
+    const bin = atob(u.slice(u.indexOf(',') + 1)), out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out.buffer;
+  }
+  const res = await fetch(u); if (!res.ok) throw new Error(u + ': ' + res.status);
+  return res.arrayBuffer();
+}
+const RECORDED_MUSIC = new Set(Object.keys(recorded).filter(p => p.includes('/music/')).map(p => p.split('/').pop()!.replace(/^music_|\.mp3$/g, '')));
 
 const done = (x: Buf, peak = 0.9, tail = 0.03): Buf => fade(norm(filt(x, 'hp', 30), peak), 0.001, tail);
 const nf = (semi: number) => 440 * Math.pow(2, (semi - 9) / 12);   // semitones from C4... C4 = -9 from A4
@@ -115,13 +129,37 @@ export class Audio {
         this.musicGain = this.ctx.createGain(); this.musicGain.gain.value = this.musicVolume * 0.7; this.musicGain.connect(this.ctx.destination);
         const raw = make();
         for (const k of Object.keys(raw) as Sfx[]) this.bufs[k] = this.toBuf(raw[k]);
-        // tunes take a moment: make them one at a time after the first press
-        const order: Track[] = ['menu', 'meadow', 'boss', 'house', 'toys', 'cellar'];
-        const next = () => { const k = order.shift(); if (!k) return; if (!this.songs.has(k)) this.songs.set(k, this.toBuf(tune(k))); if (this.want === k) this.music(k, true); setTimeout(next, 30); };
-        setTimeout(next, 30);
+        // recordings first; any tune without one is made in code afterwards, one at a time
+        void this.loadRecorded().then(() => {
+          const order = (['menu', 'meadow', 'boss', 'house', 'toys', 'cellar'] as Track[]).filter(k => !this.songs.has(k));
+          const next = () => { const k = order.shift(); if (!k) return; if (!this.songs.has(k)) this.songs.set(k, this.toBuf(tune(k))); if (this.want === k && this.song?.key !== k) this.music(k, true); setTimeout(next, 30); };
+          setTimeout(next, 30);
+        });
       }
       if (this.ctx.state === 'suspended') void this.ctx.resume();
     } catch { /* no sound on this device */ }
+  }
+
+  private pending = RECORDED_MUSIC;
+
+  /** Decode the ElevenLabs takes and swap them in; anything that fails keeps its made-in-code sound. */
+  private async loadRecorded(): Promise<void> {
+    const ctx = this.ctx!;
+    await Promise.all(Object.entries(recorded).map(async ([path, u]) => {
+      const parts = path.split('/'), dir = parts[parts.length - 2], name = parts[parts.length - 1].replace(/\.mp3$/, '');
+      try {
+        const bytes = await fetchBytes(u);
+        const buf = await new Promise<AudioBuffer>((res, rej) => { const p = ctx.decodeAudioData(bytes, res, rej); if (p && p.catch) p.catch(rej); });
+        if (dir === 'sfx') { if (name in this.bufs) this.bufs[name as Sfx] = buf; }
+        else if (dir === 'music') {
+          const k = name.replace(/^music_/, '') as Track;
+          this.songs.set(k, buf);
+          if (this.want === k) this.music(k, true);
+        }
+      } catch { /* keep the made-in-code sound */ }
+      if (dir === 'music') this.pending.delete(name.replace(/^music_/, ''));
+    }));
+    this.pending.clear();
   }
 
   private toBuf(b: Buf): AudioBuffer { const ab = this.ctx!.createBuffer(1, b.length, SR); ab.copyToChannel(b as Float32Array<ArrayBuffer>, 0); return ab; }
@@ -146,10 +184,15 @@ export class Audio {
     if (this.song) { const old = this.song; old.g.gain.setTargetAtTime(0, now, 0.25); setTimeout(() => { try { old.src.stop(); } catch { /* ignore */ } }, 1500); this.song = null; }
     if (!k) return;
     let b = this.songs.get(k);
-    if (!b) { b = this.toBuf(tune(k)); this.songs.set(k, b); }
+    if (!b) {
+      if (this.pending.has(k)) return;   // its recording is still being decoded; it starts itself when ready
+      b = this.toBuf(tune(k)); this.songs.set(k, b);
+    }
     const src = ctx.createBufferSource(); src.buffer = b; src.loop = true;
+    // skip the few milliseconds of mp3 encoder padding at each end so the loop has no gap
+    if (b.numberOfChannels && b.duration > 1) { src.loopStart = 0.03; src.loopEnd = b.duration - 0.03; }
     const g = ctx.createGain(); g.gain.value = 0; g.gain.setTargetAtTime(1, now, 0.3);
-    src.connect(g); g.connect(this.musicGain); src.start();
+    src.connect(g); g.connect(this.musicGain); src.start(0, src.loopStart);
     this.song = { key: k, src, g };
   }
 
