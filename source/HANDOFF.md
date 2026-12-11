@@ -63,3 +63,7 @@ Toy Room (Mister Springles), Bathroom (Admiral Quackers), Basement (King Dustbun
   confetti, puffs, rings, instanced pools), src/render/toon.ts (cel shading, rim light, ink outlines), src/ui.ts + ui.css,
   src/input.ts (keyboard/mouse drag/touch/pad, Edge-on-Xbox keys), src/audio/audio.ts (ElevenLabs recordings since 0.3.0, made-in-code fallback).
 - Art: mostly made in code; Biscuit is a Tripo model and some floors are Nano Banana paintings (0.4.0); sound + music are ElevenLabs (Philip's credits, 0.3.0). Arcade buttons = the Blender plate/round renders from Powder Panic.
+
+## 0.5.1 (11 Dec 2026)
+- Painted Gemini logo: assets/ui/logo.webp (title screen picks it up automatically; type logo stays as the fallback). Original art/gemini/03-logo.jpg.
+- Painted Gemini floors/walls: assets/tex/concrete.jpg (Basement), paving.jpg (Front Doorstep floor), bricks.jpg (Front Doorstep house wall), made tileable with tools/tex/tileable.py <src> <out> 512 0.12. Originals in art/gemini/tex/.
