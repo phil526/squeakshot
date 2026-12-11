@@ -3,12 +3,13 @@
 // Sir Wobblesworth on the last. Rendering lives in src/render; this file owns the rules, the camera and the flow.
 
 import * as THREE from 'three';
-import { KINDS, WAVES, BOSS, BOSS_WAVE, GUNS, PERKS, MAX_GUNS, MAX_GUN_LV, type Kind, type GunId, type PerkId } from './data';
+import { KINDS, WAVES, AREAS, BOSS_WAVE, GUNS, PERKS, MAX_GUNS, MAX_GUN_LV, areaIndex, type AreaKey, type AreaDef, type BossDef, type Kind, type GunId, type PerkId } from './data';
 import { ARENA_R, type World } from './render/world';
 import { MouseModel } from './render/mouse';
-import { Critters, makeBoss } from './render/critters';
+import { Critters } from './render/critters';
+import { makeBoss } from './render/bosses';
 import { Fx, Pool } from './render/fx';
-import { toon } from './render/toon';
+import { toon, ownToon } from './render/toon';
 import type { Input } from './input';
 import type { Audio } from './audio/audio';
 
@@ -19,7 +20,7 @@ interface Shot { kind: GunId | 'spit' | 'blob'; x: number; y: number; z: number;
 interface Crumb { x: number; z: number; y: number; v: number; t: number; pull: boolean; berry: boolean; vy: number }
 export interface Gun { id: GunId; lv: number; cd: number }
 export interface Card { type: 'gun' | 'perk'; id: GunId | PerkId; lv: number; name: string; text: string; isNew: boolean }
-export interface RunStats { wave: number; kills: number; level: number; time: number; guns: Gun[]; won: boolean; best: number }
+export interface RunStats { wave: number; kills: number; level: number; time: number; guns: Gun[]; won: boolean; best: number; area: AreaKey }
 
 export interface Hooks {
   dmg(p: THREE.Vector3, n: number, crit: boolean): void;
@@ -40,7 +41,10 @@ export class Game {
   phase: Phase = 'menu';
   hero = new MouseModel();
   critters = new Critters();
-  boss = makeBoss();
+  boss = makeBoss('meadow');
+  area: AreaKey = 'meadow';
+  get A(): AreaDef { return AREAS[areaIndex(this.area)]; }
+  get B(): BossDef { return this.A.boss; }
   fx: Fx;
   // player
   px = 0; pz = 6; pvx = 0; pvz = 0; facing = Math.PI; hp = 100; maxHp = 100; inv = 0; hurtT = 0;
@@ -66,10 +70,10 @@ export class Game {
   private bossRing: THREE.Mesh;
   private ringGeoBossShock: THREE.Mesh;
   private shockR = -1;
-  best = Number(localStorage.getItem('squeakshot.best') || 0);
+  best = 0;
   god = Q.has('god');
 
-  constructor(scene: THREE.Scene, public camera: THREE.PerspectiveCamera, public world: World, public input: Input, public audio: Audio, public hooks: Hooks) {
+  constructor(private scene: THREE.Scene, public camera: THREE.PerspectiveCamera, public world: World, public input: Input, public audio: Audio, public hooks: Hooks) {
     scene.add(this.hero.root, this.critters.group, this.boss.root);
     this.boss.root.visible = false;
     this.fx = new Fx(scene, camera);
@@ -86,7 +90,7 @@ export class Game {
       bubble: new Pool(sphere, bubbleMat, 60, g),
       rocket: new Pool(rocketG, toon(0xff6b6b), 30, g, 0.02),
       spit: new Pool(sphere, toon(0xff9a3c), 80, g, 0.02),
-      blob: new Pool(sphere, toon(0xff5a7a), 120, g, 0.025),
+      blob: new Pool(sphere, ownToon(0xff5a7a), 120, g, 0.025),
     };
     const crumbG = new THREE.CylinderGeometry(0.2, 0.2, 0.16, 3); crumbG.rotateY(0.3);
     this.crumbPool = new Pool(crumbG, toon(0xffffff, { emissive: 0x332200 }), 500, g, 0.02);
@@ -104,6 +108,21 @@ export class Game {
     this.reset();
   }
 
+  /** Best wave reached in an area (11 = cleared). The meadow keeps its 0.1.0 key. */
+  static bestKey(k: AreaKey): string { return k === 'meadow' ? 'squeakshot.best' : 'squeakshot.best.' + k; }
+  static bestOf(k: AreaKey): number { try { return Number(localStorage.getItem(Game.bestKey(k)) || 0); } catch { return 0; } }
+
+  /** Swap in an area's boss and its volley colour (the world itself is rebuilt by World.build). */
+  setArea(k: AreaKey): void {
+    this.area = k;
+    this.scene.remove(this.boss.root);
+    this.boss.root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose(); });
+    this.boss = makeBoss(k); this.boss.root.visible = false; this.scene.add(this.boss.root);
+    (this.shotPools.blob.mesh.material as THREE.MeshToonMaterial).color.setHex(this.B.blob);
+    this.best = Game.bestOf(k);
+    this.critters.setShadow(k === 'meadow' || k === 'doorstep' ? 0x1d4a1a : 0x2a2030);
+  }
+
   // ------------------------------------------------------------------ flow
 
   reset(): void {
@@ -119,7 +138,7 @@ export class Game {
     if (sw > 1) { this.wave = sw - 1; for (let i = 1; i < Math.min(sw, 8); i++) this.applyCard(this.offer()[0]); }
   }
 
-  start(): void { this.reset(); this.phase = 'play'; this.input.enabled = true; this.audio.music('meadow'); }
+  start(): void { this.reset(); this.phase = 'play'; this.input.enabled = true; this.audio.music(this.A.music); }
 
   private mult(p: PerkId, per: number): number { return 1 + (this.perks[p] ?? 0) * per; }
   get speed(): number { return 6.2 * this.mult('paws', 0.12); }
@@ -256,7 +275,7 @@ export class Game {
       if (s < bs) { bs = s; best = e; }
     }
     if (this.bossOn && this.bossHp > 0) {
-      const d = Math.hypot(this.bossX - x, this.bossZ - z) - BOSS.r * 0.6;
+      const d = Math.hypot(this.bossX - x, this.bossZ - z) - this.B.r * 0.6;
       if (d < range && d < bs) return { x: this.bossX, z: this.bossZ, y: this.bossY + 1.8, e: null };
     }
     return best ? { x: best.x, z: best.z, y: best.y + best.r * 0.8, e: best } : null;
@@ -403,7 +422,7 @@ export class Game {
             if (s.pierce-- <= 0) { gone = true; if (s.kind === 'bubble') this.fx.puff(s.x, s.y, s.z, s.s, 0xd8f4ff, 0.2); break; }
           }
         }
-        if (!gone && this.bossOn && this.bossHp > 0 && Math.hypot(this.bossX - s.x, this.bossZ - s.z) < BOSS.r * this.bossScale() + s.r) {
+        if (!gone && this.bossOn && this.bossHp > 0 && Math.hypot(this.bossX - s.x, this.bossZ - s.z) < this.B.r * this.bossScale() + s.r) {
           if (s.blast) this.explode(s); else { this.hitBoss(s.dmg, s.x, s.y + 0.6, s.z); this.audio.play('hit', 0.4, 0.8); }
           gone = true;
         }
@@ -422,7 +441,7 @@ export class Game {
     this.fx.hitStars(s.x, 0.8, s.z, 5, 1.2);
     this.audio.play('boom', 0.55);
     for (const e of this.enemies) if (!e.dead && Math.hypot(e.x - s.x, e.z - s.z) < r + e.r) { const d = Math.hypot(e.x - s.x, e.z - s.z) || 1; this.damage(e, s.dmg, (e.x - s.x) / d * 3, (e.z - s.z) / d * 3); }
-    if (this.bossOn && Math.hypot(this.bossX - s.x, this.bossZ - s.z) < r + BOSS.r) this.hitBoss(s.dmg, s.x, 2, s.z);
+    if (this.bossOn && Math.hypot(this.bossX - s.x, this.bossZ - s.z) < r + this.B.r) this.hitBoss(s.dmg, s.x, 2, s.z);
     s.blast = 0; s.life = 0;
   }
 
@@ -441,7 +460,7 @@ export class Game {
         break;
       }
     }
-    const hp = K.hp * (1 + (this.wave - 1) * 0.12);
+    const hp = K.hp * this.A.hp * (1 + (this.wave - 1) * 0.12);
     this.enemies.push({ kind, x: x!, z: z!, y: 0, vx: 0, vz: 0, hp, max: hp, r: K.r, yaw: 0, t: Math.random() * 10, flash: 0, spawn: 0, cd: rand(1.5, 3), acorn: 0, dead: false, kx: 0, kz: 0 });
     this.fx.puff(x!, 0.3, z!, K.r * 1.2, 0xfff6ea, 0.4, 0.4);
   }
@@ -510,7 +529,7 @@ export class Game {
     if (ac && this.bossOn && this.bossHp > 0) {
       for (let i = 0; i < ac.n; i++) {
         const a = this.time * ac.spin + i / ac.n * TAU;
-        if (Math.hypot(this.px + Math.cos(a) * ac.r - this.bossX, this.pz + Math.sin(a) * ac.r - this.bossZ) < BOSS.r + 0.3 && (this.bossT % 0.5) < dt) this.hitBoss(ac.dmg, this.bossX, 2, this.bossZ);
+        if (Math.hypot(this.px + Math.cos(a) * ac.r - this.bossX, this.pz + Math.sin(a) * ac.r - this.bossZ) < this.B.r + 0.3 && (this.bossT % 0.5) < dt) this.hitBoss(ac.dmg, this.bossX, 2, this.bossZ);
       }
     }
     this.enemies = this.enemies.filter(e => !e.dead);
@@ -585,13 +604,13 @@ export class Game {
   private bossScale(): number { return 1 + this.bossSquash * 0.1; }
 
   private startBoss(): void {
-    this.bossOn = true; this.bossHp = BOSS.hp; this.boss.root.visible = true;
+    this.bossOn = true; this.bossHp = this.B.hp; this.boss.root.visible = true;
     const a = Math.atan2(-this.pz, -this.px);
     this.bossX = Math.cos(a) * 10; this.bossZ = Math.sin(a) * 10; this.bossY = 30; this.bossVy = -10;
     if (Math.hypot(this.bossX - this.px, this.bossZ - this.pz) < 9) { this.bossX = -this.bossX; this.bossZ = -this.bossZ; }
     this.bossState = 'drop'; this.bossT = 0;
-    this.hooks.banner(BOSS.name, BOSS.title, 'BOSS');
-    this.hooks.bossBar(true, 1, BOSS.name);
+    this.hooks.banner(this.B.name, this.B.title, 'BOSS');
+    this.hooks.bossBar(true, 1, this.B.name);
     this.audio.play('boss', 0.8); this.audio.music('boss');
     this.introT = 2.6;
   }
@@ -599,7 +618,7 @@ export class Game {
   private updateBoss(dt: number): void {
     this.bossT += dt; this.bossFlash = Math.max(0, this.bossFlash - dt * 5);
     const dx = this.px - this.bossX, dz = this.pz - this.bossZ, d = Math.hypot(dx, dz) || 1;
-    const enraged = this.bossHp < BOSS.hp * 0.5;
+    const enraged = this.bossHp < this.B.hp * 0.5;
     this.bossYaw += wrap(Math.atan2(dx, dz) - this.bossYaw) * (1 - Math.exp(-dt * 4));
     this.bossSquash *= Math.exp(-dt * 5);
     const go = (s: string) => { this.bossState = s; this.bossT = 0; };
@@ -612,10 +631,10 @@ export class Game {
         const sp = enraged ? 3.2 : 2.4;
         this.bossX += dx / d * sp * dt; this.bossZ += dz / d * sp * dt;
         this.bossY = Math.abs(Math.sin(this.bossT * 4)) * 0.3;
-        if (d < BOSS.r + 0.5) this.hurt(18);
+        if (d < this.B.r + 0.5) this.hurt(18);
         if (this.bossT > (enraged ? 2.2 : 3)) {
-          const r = Math.random();
-          go(r < 0.45 ? 'crouch' : r < 0.8 ? 'spit' : 'call');
+          const B = this.B, r = Math.random() * (B.jump + B.spit + B.call);
+          go(r < B.jump ? 'crouch' : r < B.jump + B.spit ? 'spit' : 'call');
         }
         break;
       }
@@ -672,8 +691,8 @@ export class Game {
       if (this.shockR > 13) { this.shockR = -1; this.ringGeoBossShock.visible = false; }
     }
     this.bossRing.visible = this.bossState === 'crouch' || this.bossState === 'jump';
-    if (this.bossRing.visible) { this.bossRing.position.set(this.bossTx, 0.07, this.bossTz); this.bossRing.scale.setScalar(BOSS.r + 1.2); }
-    this.hooks.bossBar(true, Math.max(0, this.bossHp / BOSS.hp), BOSS.name);
+    if (this.bossRing.visible) { this.bossRing.position.set(this.bossTx, 0.07, this.bossTz); this.bossRing.scale.setScalar(this.B.r + 1.2); }
+    this.hooks.bossBar(true, Math.max(0, this.bossHp / this.B.hp), this.B.name);
     // the critters' crumbs from the boss phase still give levels; keep the boss inside
     const l = Math.hypot(this.bossX, this.bossZ); if (l > ARENA_R - 2) { this.bossX *= (ARENA_R - 2) / l; this.bossZ *= (ARENA_R - 2) / l; }
   }
@@ -681,31 +700,31 @@ export class Game {
 
   private land(): void {
     this.bossSquash = -3;
-    this.fx.ring(this.bossX, this.bossZ, 1, BOSS.r + 2, 0xffffff, 0.4);
-    for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; this.fx.puff(this.bossX + Math.cos(a) * BOSS.r, 0.4, this.bossZ + Math.sin(a) * BOSS.r, 0.9, 0xf0e6d0, 0.5, 0.5); }
+    this.fx.ring(this.bossX, this.bossZ, 1, this.B.r + 2, 0xffffff, 0.4);
+    for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; this.fx.puff(this.bossX + Math.cos(a) * this.B.r, 0.4, this.bossZ + Math.sin(a) * this.B.r, 0.9, 0xf0e6d0, 0.5, 0.5); }
     this.audio.play('slam', 0.9); this.input.rumble(1, 0.8, 260); this.hooks.shake(); this.hooks.shake();
-    if (Math.hypot(this.px - this.bossX, this.pz - this.bossZ) < BOSS.r + 1.2) this.hurt(20);
-    this.shockR = BOSS.r; this.shockX = this.bossX; this.shockZ = this.bossZ;
+    if (Math.hypot(this.px - this.bossX, this.pz - this.bossZ) < this.B.r + 1.2) this.hurt(20);
+    this.shockR = this.B.r; this.shockX = this.bossX; this.shockZ = this.bossZ;
   }
 
   private bossDown(): void {
     this.bossHp = 0; this.bossState = 'down'; this.bossT = 0;
     this.hooks.bossBar(false, 0);
     this.slowMo = 0.25; this.slowT = 1.6;
-    for (let i = 0; i < 4; i++) setTimeout(() => { this.fx.pop(this.bossX + rand(-2, 2), 1 + rand(0, 3), this.bossZ + rand(-2, 2), 0xff5a7a, 3); this.audio.play('popBig', 0.8, 0.7 + i * 0.1); }, i * 220);
+    for (let i = 0; i < 4; i++) setTimeout(() => { this.fx.pop(this.bossX + rand(-2, 2), 1 + rand(0, 3), this.bossZ + rand(-2, 2), this.B.blob, 3); this.audio.play('popBig', 0.8, 0.7 + i * 0.1); }, i * 220);
     for (const e of this.enemies) this.kill(e);
     for (let i = 0; i < 24; i++) this.crumbs.push({ x: this.bossX + rand(-3, 3), z: this.bossZ + rand(-3, 3), y: 2, v: 2, t: 0, pull: false, berry: false, vy: rand(3, 8) });
     this.endT = 3.2;
     this.audio.music(null); setTimeout(() => this.audio.play('win', 0.8), 700);
-    this.hooks.banner('HOORAY!', 'THE MEADOW IS SAFE', '');
+    this.hooks.banner('HOORAY!', this.A.safe, '');
   }
 
   private finish(): void {
     const won = this.hp > 0;
     this.phase = won ? 'won' : 'over'; this.input.enabled = false;
     const reached = won ? BOSS_WAVE + 1 : this.wave;
-    if (reached > this.best) { this.best = reached; try { localStorage.setItem('squeakshot.best', String(reached)); } catch { /* ignore */ } }
-    this.hooks.end({ wave: this.wave, kills: this.kills, level: this.level, time: this.time, guns: this.guns.map(g => ({ ...g })), won, best: this.best });
+    if (reached > this.best) { this.best = reached; try { localStorage.setItem(Game.bestKey(this.area), String(reached)); } catch { /* ignore */ } }
+    this.hooks.end({ wave: this.wave, kills: this.kills, level: this.level, time: this.time, guns: this.guns.map(g => ({ ...g })), won, best: this.best, area: this.area });
   }
 
   // ------------------------------------------------------------------ drawing and camera
@@ -728,7 +747,7 @@ export class Game {
       C.add({ kind: e.kind, x: e.x, y: e.y, z: e.z, yaw: e.yaw, sx: sp2 * (1 + pulse * 0.6 + e.flash * 0.15), sy: sp2 * (1 - pulse + (e.kind === 'buzz' ? 0 : 0)), flash: e.flash });
     }
     C.shadow(this.px, this.pz, 0.5);
-    if (this.bossOn) C.shadow(this.bossX, this.bossZ, BOSS.r * (1 - Math.min(0.5, this.bossY / 14)));
+    if (this.bossOn) C.shadow(this.bossX, this.bossZ, this.B.r * (1 - Math.min(0.5, this.bossY / 14)));
     C.end();
 
     // boss model

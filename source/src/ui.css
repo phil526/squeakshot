@@ -151,6 +151,20 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #8fd0f7; tou
 .endguns .ic { position: relative; width: 48px; height: 48px; background: var(--cream); border: 3px solid var(--ink); border-radius: 12px; padding: 2px; }
 .endguns .ic i { position: absolute; right: -6px; bottom: -6px; font-style: normal; background: var(--gold); color: var(--ink); border: 2px solid var(--ink); border-radius: 50%; width: 20px; height: 20px; font-size: 12px; display: grid; place-items: center; }
 
+/* area picker */
+.areas .cards { display: grid; grid-template-columns: repeat(3, 200px); gap: 16px 18px; }
+.card.area { width: auto; min-height: 0; grid-template-rows: auto auto auto auto; padding: 10px 10px 22px; border-top: 12px solid var(--ac, var(--teal)); }
+.card.area .ic { width: 64px; height: 64px; margin: 6px 0 2px; }
+.card.area .nm { font-size: 20px; }
+.card.area .tx { font-size: 13px; margin-top: 4px; }
+.card.area .tag { background: var(--ink); }
+.card.area.cleared .tag { background: var(--gold); color: var(--ink); }
+.card.area .key { width: 30px; height: 30px; }
+.title .best b { color: var(--gold); }
+.loading-area { position: absolute; inset: 0; display: grid; place-items: center; font-size: 34px; paint-order: stroke fill; -webkit-text-stroke: 7px var(--ink); background: rgba(40, 60, 90, 0.35); z-index: 5; }
+@media (max-width: 700px) { .areas .cards { grid-template-columns: repeat(2, 160px); gap: 12px; } .card.area .tx { display: none; } }
+@media (max-height: 620px) { .areas .cards { grid-template-columns: repeat(3, 180px); gap: 10px 12px; } .card.area .tx { display: none; } .card.area .ic { width: 44px; height: 44px; } }
+
 /* short screens: tighter */
 @media (max-height: 520px) {
   .card { width: 170px; min-height: 0; padding: 10px; }

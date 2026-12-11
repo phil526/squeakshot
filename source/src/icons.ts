@@ -16,4 +16,11 @@ export const ICONS: Record<string, string> = {
   quick: S('<path d="M36 6 L12 36 h16 l-6 22 26-32 h-16z" fill="#ffc83d"/>'),
   snack: S('<path d="M32 58 q-22-14-16-34 q16-6 32 0 q6 20-16 34z" fill="#f2364e"/><path d="M20 22 q12-14 24 0 q-12 4-24 0z" fill="#5cbf3a"/><circle cx="26" cy="34" r="1.5" fill="#fff" stroke="none"/><circle cx="36" cy="40" r="1.5" fill="#fff" stroke="none"/><circle cx="30" cy="46" r="1.5" fill="#fff" stroke="none"/>'),
   heart: S('<path d="M32 54 q-26-16-24-32 q4-12 16-10 q6 2 8 8 q2-6 8-8 q12-2 16 10 q2 16-24 32z" fill="#ff5a7a"/>'),
+  // the six areas
+  meadow: S('<path d="M8 50 h48" fill="none"/><rect x="28" y="30" width="8" height="20" fill="#8a5a34"/><circle cx="32" cy="24" r="16" fill="#5cbf3a"/><circle cx="14" cy="46" r="4" fill="#ffffff"/><circle cx="50" cy="46" r="4" fill="#ff8fb8"/>'),
+  doorstep: S('<rect x="16" y="6" width="32" height="50" rx="3" fill="#ffffff"/><rect x="20" y="12" width="24" height="44" fill="#2f8f8a"/><rect x="26" y="30" width="12" height="3" fill="#d8a83a"/><circle cx="39" cy="38" r="2.5" fill="#d8a83a"/><rect x="8" y="54" width="48" height="6" fill="#d8d2c8"/>'),
+  kitchen: S('<path d="M14 26 h30 v16 a12 12 0 0 1 -12 12 h-6 a12 12 0 0 1 -12 -12z" fill="#4f8fe0"/><path d="M44 30 a7 7 0 0 1 0 14" fill="none"/><path d="M22 18 q3-6 0-12 M32 18 q3-6 0-12" fill="none"/>'),
+  toys: S('<rect x="8" y="30" width="24" height="24" rx="3" fill="#e8453c"/><rect x="32" y="30" width="24" height="24" rx="3" fill="#4f8fe0"/><rect x="20" y="6" width="24" height="24" rx="3" fill="#ffc83d"/><circle cx="20" cy="42" r="5" fill="none" stroke="#fff"/><circle cx="44" cy="42" r="5" fill="none" stroke="#fff"/><circle cx="32" cy="18" r="5" fill="none" stroke="#fff"/>'),
+  bath: S('<ellipse cx="30" cy="42" rx="22" ry="13" fill="#ffd23f"/><circle cx="40" cy="22" r="11" fill="#ffd23f"/><path d="M50 22 l10 2 -10 4z" fill="#ff9a2a"/><circle cx="42" cy="19" r="2.5" fill="#3a2418" stroke="none"/>'),
+  cellar: S('<path d="M32 4 v10" fill="none"/><path d="M22 28 a10 10 0 1 1 20 0 q0 8 -5 12 h-10 q-5-4 -5-12z" fill="#fff0b0"/><rect x="26" y="40" width="12" height="7" fill="#8a8a9a"/><path d="M10 54 h44 M14 60 h36" fill="none"/>'),
 };

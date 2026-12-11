@@ -120,6 +120,8 @@ export class Critters {
     this.group.add(this.shadows);
   }
 
+  setShadow(c: number): void { (this.shadows.material as THREE.MeshBasicMaterial).color.setHex(c); }
+
   begin(): void { for (const m of this.meshes.values()) m.n = 0; this.ns = 0; }
 
   add(v: CritterView): void {
@@ -154,7 +156,7 @@ export class Critters {
 }
 
 /** Sir Wobblesworth: a tall ridged jelly mould with a cherry and a little gold crown. Model is 5 units tall. */
-export function makeBoss(): { root: THREE.Group; jelly: THREE.Group; mats: THREE.MeshToonMaterial[] } {
+export function makeJellyKnight(): { root: THREE.Group; jelly: THREE.Group; mats: THREE.MeshToonMaterial[] } {
   const root = new THREE.Group();
   const jelly = new THREE.Group(); root.add(jelly);
   const prof: THREE.Vector2[] = [];

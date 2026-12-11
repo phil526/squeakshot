@@ -1,13 +1,14 @@
 // Sounds and music, all worked out in code when the game starts (no recordings yet): toy-gun pops, squishy hits,
-// candy pops, crumb blips, a level-up fanfare, Biscuit's squeak, and three looping tunes (menu, meadow, boss) built
-// from plucked marimba, bass, chords and light drums. The menu tick and three-bell chime are PALAX's.
+// candy pops, crumb blips, a level-up fanfare, Biscuit's squeak, and looping tunes (menu, meadow, house, toys, cellar,
+// boss) built from plucked marimba, bass, chords and light drums. The menu tick and three-bell chime are PALAX's.
 
 import { type Buf, SR, amp, decay, fade, filt, fm, grains, hump, mix, noise, norm, osc, pluck, rng, slide } from './palaxdsp';
 import { menuTick, menuChime, CHIME_LEVEL } from './chimes';
 
 export type Sfx = 'cork' | 'pea' | 'seed' | 'bubble' | 'rocket' | 'boom' | 'hit' | 'pop' | 'popBig' | 'crumb' | 'level' | 'hurt' | 'roll' |
   'wave' | 'boss' | 'slam' | 'spit' | 'heal' | 'win' | 'lose' | 'tick' | 'chime' | 'bonk' | 'card';
-export type Track = 'menu' | 'meadow' | 'boss';
+import type { Track } from '../data';
+export type { Track };
 
 const done = (x: Buf, peak = 0.9, tail = 0.03): Buf => fade(norm(filt(x, 'hp', 30), peak), 0.001, tail);
 const nf = (semi: number) => 440 * Math.pow(2, (semi - 9) / 12);   // semitones from C4... C4 = -9 from A4
@@ -42,42 +43,52 @@ function make(): Record<Sfx, Buf> {
   };
 }
 
-/** A looping tune: `bars` bars of 4 beats. Chords as semitone roots from C, minor flags. */
+/** How each tune goes: tempo, seed, chords (semitone root from C, minor?), melody scale, key shift, feel. */
+interface TuneDef { bpm: number; seed: number; prog: [number, boolean][]; scale: number[]; key: number; dark: boolean; calm: boolean; rest: number }
+const MAJOR5 = [0, 2, 4, 7, 9], MINOR = [0, 2, 3, 5, 7, 8, 10];
+const TUNES: Record<Track, TuneDef> = {
+  menu:   { bpm: 104, seed: 3, prog: [[0, false], [-3, true], [5, false], [7, false], [0, false], [-3, true], [2, true], [7, false]], scale: MAJOR5, key: 0, dark: false, calm: true, rest: 0.45 },
+  meadow: { bpm: 132, seed: 5, prog: [[0, false], [7, false], [-3, true], [5, false], [0, false], [7, false], [5, false], [7, false]], scale: MAJOR5, key: 0, dark: false, calm: false, rest: 0.3 },
+  house:  { bpm: 126, seed: 11, prog: [[0, false], [5, false], [7, false], [0, false], [-3, true], [5, false], [2, true], [7, false]], scale: MAJOR5, key: 2, dark: false, calm: false, rest: 0.28 },
+  toys:   { bpm: 138, seed: 13, prog: [[0, false], [-3, true], [5, false], [7, false], [0, false], [4, true], [5, false], [7, false]], scale: [0, 2, 4, 5, 7, 9, 11], key: 5, dark: false, calm: false, rest: 0.22 },
+  cellar: { bpm: 112, seed: 17, prog: [[-3, true], [-3, true], [-7, false], [-5, false], [-3, true], [2, true], [-1, false], [-1, false]], scale: MINOR, key: -2, dark: true, calm: false, rest: 0.4 },
+  boss:   { bpm: 150, seed: 9, prog: [[-3, true], [-3, true], [5, false], [7, false], [-3, true], [2, true], [4, false], [4, false]], scale: MINOR, key: 0, dark: true, calm: false, rest: 0.3 },
+};
+
+/** A looping tune: 8 bars of 4 beats. */
 function tune(kind: Track): Buf {
-  const r = rng(kind === 'menu' ? 3 : kind === 'meadow' ? 5 : 9);
-  const bpm = kind === 'menu' ? 104 : kind === 'meadow' ? 132 : 150;
-  const beat = 60 / bpm, bars = 8, len = bars * 4 * beat;
+  const T = TUNES[kind];
+  const r = rng(T.seed);
+  const beat = 60 / T.bpm, bars = 8, len = bars * 4 * beat;
   const out = new Float32Array(Math.ceil(len * SR) + SR);
   const put = (b: Buf, g: number, t: number) => { const o = Math.round(t * SR); for (let i = 0; i < b.length; i++) { const k = (o + i) % (out.length - SR); out[k] += b[i] * g; } };
-  const prog: [number, boolean][] = kind === 'boss' ? [[-3, true], [-3, true], [5, false], [7, false], [-3, true], [2, true], [4, false], [4, false]]
-    : kind === 'menu' ? [[0, false], [-3, true], [5, false], [7, false], [0, false], [-3, true], [2, true], [7, false]]
-    : [[0, false], [7, false], [-3, true], [5, false], [0, false], [7, false], [5, false], [7, false]];
-  const scale = kind === 'boss' ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 7, 9];
-  const marimba = (f: number, d: number) => amp(mix([fm(d, f, 4, decay(0.04)), 0.6], [osc(d, f), 1], [osc(d, f * 3.9), 0.12]), pluck(0.002, kind === 'boss' ? 0.12 : 0.18));
-  const bassN = (f: number, d: number) => amp(filt(osc(d, f, kind === 'boss' ? 'saw' : 'tri'), 'lp', 600), pluck(0.004, 0.22));
-  const stab = (fs: number[], d: number) => amp(filt(mix(...fs.map(f => [osc(d, f, 'sq'), 0.3] as [Buf, number])), 'lp', 1800), pluck(0.003, 0.09));
+  const marimba = (f: number, d: number) => amp(mix([fm(d, f, 4, decay(0.04)), 0.6], [osc(d, f), 1], [osc(d, f * 3.9), 0.12]), pluck(0.002, T.dark ? 0.12 : 0.18));
+  const bell = (f: number, d: number) => amp(mix([fm(d, f, 3.5, decay(0.3)), 0.5], [osc(d, f * 2), 0.3]), pluck(0.002, 0.35));
+  const bassN = (f: number, d: number) => amp(filt(osc(d, f, T.dark ? 'saw' : 'tri'), 'lp', T.dark ? 500 : 600), pluck(0.004, 0.22));
+  const stab = (fs: number[], d: number) => amp(filt(mix(...fs.map(f => [osc(d, f, 'sq'), 0.3] as [Buf, number])), 'lp', T.dark ? 1200 : 1800), pluck(0.003, 0.09));
   const kick = amp(osc(0.25, slide(150, 45, 0.04)), decay(0.08));
   const hat = amp(filt(noise(0.05, r), 'hp', 7000), decay(0.012));
   const clap = amp(filt(noise(0.15, r), 'bp', 1500, 1), decay(0.04));
   let last = 7;
   for (let bar = 0; bar < bars; bar++) {
-    const [root, minor] = prog[bar];
+    const [root0, minor] = T.prog[bar], root = root0 + T.key;
     const t0 = bar * 4 * beat;
     const third = minor ? 3 : 4;
     for (let b = 0; b < 4; b++) {
       const t = t0 + b * beat;
       put(bassN(nf(root - 24 + (b % 2 ? 7 : 0)), beat * 0.9), 0.55, t);
-      if (kind !== 'menu' || b % 2 === 0) put(kick, kind === 'menu' ? 0.35 : 0.6, t);
-      if (b % 2 === 1 && kind !== 'menu') put(clap, 0.3, t);
-      put(stab([nf(root), nf(root + third), nf(root + 7)], beat * 0.4), 0.22, t + beat / 2);
-      for (let h = 0; h < 2; h++) put(hat, kind === 'menu' ? 0.12 : 0.18, t + h * beat / 2);
+      if (!T.calm || b % 2 === 0) put(kick, T.calm ? 0.35 : 0.6, t);
+      if (b % 2 === 1 && !T.calm) put(clap, kind === 'cellar' ? 0.18 : 0.3, t);
+      if (kind !== 'cellar' || b % 2 === 0) put(stab([nf(root), nf(root + third), nf(root + 7)], beat * 0.4), 0.22, t + beat / 2);
+      for (let h = 0; h < 2; h++) put(hat, T.calm ? 0.12 : kind === 'cellar' ? 0.1 : 0.18, t + h * beat / 2);
     }
     // melody: eighth notes on a stepping line, rests now and then
+    const S = T.scale;
     for (let e = 0; e < 8; e++) {
-      if (r() < (kind === 'menu' ? 0.45 : 0.3)) continue;
-      last = Math.max(0, Math.min(scale.length * 2 - 1, last + Math.round((r() - 0.5) * 3)));
-      const semi = scale[last % scale.length] + 12 * Math.floor(last / scale.length) + (kind === 'boss' ? -3 : 0);
-      put(marimba(nf(semi + 12), beat * 0.9), 0.32, t0 + e * beat / 2);
+      if (r() < T.rest) continue;
+      last = Math.max(0, Math.min(S.length * 2 - 1, last + Math.round((r() - 0.5) * 3)));
+      const semi = S[last % S.length] + 12 * Math.floor(last / S.length) + (kind === 'boss' ? -3 : 0) + T.key;
+      put(kind === 'toys' ? bell(nf(semi + 12), beat * 1.2) : marimba(nf(semi + 12), beat * 0.9), kind === 'toys' ? 0.26 : 0.32, t0 + e * beat / 2);
     }
   }
   const loop = out.subarray(0, out.length - SR);
@@ -105,8 +116,8 @@ export class Audio {
         const raw = make();
         for (const k of Object.keys(raw) as Sfx[]) this.bufs[k] = this.toBuf(raw[k]);
         // tunes take a moment: make them one at a time after the first press
-        const order: Track[] = ['menu', 'meadow', 'boss'];
-        const next = () => { const k = order.shift(); if (!k) return; this.songs.set(k, this.toBuf(tune(k))); if (this.want === k) this.music(k, true); setTimeout(next, 30); };
+        const order: Track[] = ['menu', 'meadow', 'boss', 'house', 'toys', 'cellar'];
+        const next = () => { const k = order.shift(); if (!k) return; if (!this.songs.has(k)) this.songs.set(k, this.toBuf(tune(k))); if (this.want === k) this.music(k, true); setTimeout(next, 30); };
         setTimeout(next, 30);
       }
       if (this.ctx.state === 'suspended') void this.ctx.resume();
@@ -134,7 +145,8 @@ export class Audio {
     const now = ctx.currentTime;
     if (this.song) { const old = this.song; old.g.gain.setTargetAtTime(0, now, 0.25); setTimeout(() => { try { old.src.stop(); } catch { /* ignore */ } }, 1500); this.song = null; }
     if (!k) return;
-    const b = this.songs.get(k); if (!b) return;
+    let b = this.songs.get(k);
+    if (!b) { b = this.toBuf(tune(k)); this.songs.set(k, b); }
     const src = ctx.createBufferSource(); src.buffer = b; src.loop = true;
     const g = ctx.createGain(); g.gain.value = 0; g.gain.setTargetAtTime(1, now, 0.3);
     src.connect(g); g.connect(this.musicGain); src.start();
