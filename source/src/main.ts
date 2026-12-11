@@ -1,0 +1,69 @@
+// SQUEAKSHOT (working title): Biscuit the mouse against the gummy critters of Picnic Meadow.
+// Test switches: ?test (fixed 1/30 s steps), ?autostart, ?bot (runs in circles), ?god, ?wave=N, ?xbox, ?arcade, ?low.
+
+import * as THREE from 'three';
+import { Input, IS_XBOX } from './input';
+import { Audio } from './audio/audio';
+import { World } from './render/world';
+import { Game } from './game';
+import { UI } from './ui';
+
+const Q = new URLSearchParams(location.search);
+const app = document.getElementById('app')!;
+
+const low = Q.has('low') || IS_XBOX || /iPhone|Android.+Mobile/.test(navigator.userAgent);
+const renderer = new THREE.WebGLRenderer({ antialias: !low, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, low ? 1.5 : 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = !low;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping;
+app.append(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, 0.1, 900);
+
+const input = new Input();
+const audio = new Audio();
+const world = new World(scene, low ? 'low' : 'high');
+const ui = new UI(app, input, audio, camera);
+const game = new Game(scene, camera, world, input, audio, {
+  dmg: (p, n, c) => ui.dmg(p, n, c),
+  banner: (a, b, c) => ui.banner(a, b, c),
+  levelUp: cards => ui.levelUp(cards),
+  end: s => ui.end(s),
+  bossBar: (s, k, n) => ui.bossBar(s, k, n),
+  shake: () => game.shake(),
+});
+ui.game = game;
+ui.apply();
+input.attachDrag(renderer.domElement);
+input.onGesture = () => audio.unlock();
+input.onPause = () => ui.onPause();
+input.onDevice = () => {};
+addEventListener('visibilitychange', () => { if (document.hidden) ui.onPause(); });
+
+function resize(): void {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.fov = camera.aspect < 1 ? 70 : 56;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+document.getElementById('preboot')?.remove();
+if (Q.has('autostart')) ui.play(); else ui.title();
+
+const fixed = Q.has('test');
+let last = performance.now();
+(window as unknown as { __sq: unknown }).__sq = { game, ui, input, audio, world, renderer, scene, camera };
+function frame(now: number): void {
+  const dt = fixed ? 1 / 30 : Math.min(0.05, (now - last) / 1000);
+  last = now;
+  game.update(dt);
+  ui.frame(dt);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
