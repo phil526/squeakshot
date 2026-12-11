@@ -82,6 +82,7 @@ const SIZE = 1.7;   // the model is 1 unit tall; the code-made Biscuit stood abo
 const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), e3 = new THREE.Euler(), va = new THREE.Vector3();
 
 export class TripoMouse implements Hero {
+  sits = true;
   root = new THREE.Group();
   private pivot = new THREE.Group();
   private body = new THREE.Group();
@@ -190,10 +191,12 @@ export class TripoMouse implements Hero {
     // spine and head: lean into the run, look about when idle
     this.euler('spine', 0.08 * mv, -c * 0.06 * mv, 0);
     const idleLook = p.moving ? 0 : Math.sin(this.t * 0.7) * 0.12;
-    this.euler('head', -0.06 * mv + (p.cheer ? -0.25 : 0), idleLook, p.moving ? -c * 0.05 * mv : Math.sin(this.t * 1.3) * 0.05);
+    const sniff = (p.sniff ?? -1) >= 0 ? Math.sin((p.sniff ?? 0) * Math.PI) : 0;
+    const hello = (p.wave ?? -1) >= 0 ? Math.sin((p.wave ?? 0) * Math.PI) : 0;
+    this.euler('head', -0.06 * mv + (p.cheer ? -0.25 : 0) - sniff * (0.18 + Math.sin(this.t * 38) * 0.05) + hello * 0.08, idleLook, p.moving ? -c * 0.05 * mv : Math.sin(this.t * 1.3) * 0.05 + hello * 0.18);
 
     // ears lag behind the motion on a spring
-    const target = 0.45 * mv + Math.abs(c) * 0.15 * mv + (p.hurt > 0 ? 0.5 : 0);
+    const target = 0.45 * mv + Math.abs(c) * 0.15 * mv + (p.hurt > 0 ? 0.5 : 0) - sniff * 0.35 * (0.5 + 0.5 * Math.sin(this.t * 30)) + (p.dazed ? 0.7 : 0);
     this.earVel += ((target - this.earSwing) * 60 - this.earVel * 9) * dt; this.earSwing += this.earVel * dt;
     this.euler('earL', -this.earSwing, 0, -this.earSwing * 0.35 + Math.sin(this.t * 4.3) * 0.04);
     this.euler('earR', -this.earSwing, 0, this.earSwing * 0.35 - Math.sin(this.t * 3.7) * 0.04);
@@ -213,11 +216,18 @@ export class TripoMouse implements Hero {
       this.body.position.y += hop * 0.25;
       this.gun.rotation.set(-1.3, 0, 0);
       this.point('armL', this.aim.set(0.45, 1, 0.1)); this.point('armR', this.aim.set(-0.35, 1, 0.15));
+    } else if (p.dazed) {
+      // sat on the floor, arms limp, the popper dropped in his lap
+      this.gun.rotation.set(0.2, 0.9, 1.4);
+      this.point('armR', this.aim.set(-0.45, -1, 0.35)); this.point('armL', this.aim.set(0.45, -1, 0.35));
     } else {
       // his arms are short, so the popper sits in his right paw like a toy pistol, the left paw steadying it
-      this.gun.rotation.set(-this.recoil * 0.3, 0.06, 0);
-      this.point('armR', this.aim.set(-0.12, -0.3 + this.recoil * 0.25, 1));
-      this.point('armL', this.aim.set(0.35, -0.3 + this.recoil * 0.15, 1));
+      const tw = (p.twirl ?? -1) >= 0 ? p.twirl! : -1;
+      const spin = tw >= 0 ? (1 - Math.pow(1 - tw, 2.2)) * Math.PI * 4 : 0;
+      this.gun.rotation.set(-this.recoil * 0.3 - spin, 0.06, 0);
+      this.point('armR', this.aim.set(-0.12 - (tw >= 0 ? Math.sin(tw * Math.PI) * 0.25 : 0), -0.3 + this.recoil * 0.25 + (tw >= 0 ? Math.sin(tw * Math.PI) * 0.5 : 0), 1));
+      if (hello > 0) this.point('armL', this.aim.set(0.5 + Math.sin(this.t * 14) * 0.35 * hello, 0.3 + hello * 0.9, 0.35));
+      else this.point('armL', this.aim.set(0.35, -0.3 + this.recoil * 0.15, 1));
     }
     this.euler('handL', 0, 0, 0); this.euler('handR', 0, 0, 0);
     // the popper follows the right paw (grip in the paw)
@@ -239,6 +249,15 @@ export class TripoMouse implements Hero {
       this.euler('legL', -1.2 * tuck, 0, 0); this.euler('legR', -1.2 * tuck, 0, 0);
       this.euler('head', 0.4 * tuck, 0, 0);
     } else { this.pivot.rotation.x = 0; this.pivot.scale.set(1, 1, 1); }
+
+    if (p.dazed) {
+      this.euler('legL', -1.45, 0.25, 0); this.euler('legR', -1.45, -0.25, 0);
+      this.euler('footL', 0.3, 0, 0); this.euler('footR', 0.3, 0, 0);
+      this.body.position.y -= 0.17;
+      this.body.rotation.set(-0.12, 0, Math.sin(this.t * 2.4) * 0.06);
+      this.euler('head', 0.15 + Math.cos(this.t * 2.4) * 0.08, 0, Math.sin(this.t * 2.4) * 0.22);
+      this.euler('spine', -0.1, 0, 0);
+    }
 
     // hurt: white flash and a squash
     const f = p.hurt > 0 ? (Math.sin(p.hurt * 40) > 0 ? 0.55 : 0.1) : 0;

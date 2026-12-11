@@ -20,7 +20,7 @@ interface Shot { kind: GunId | 'spit' | 'blob'; x: number; y: number; z: number;
 interface Crumb { x: number; z: number; y: number; v: number; t: number; pull: boolean; berry: boolean; vy: number }
 export interface Gun { id: GunId; lv: number; cd: number }
 export interface Card { type: 'gun' | 'perk'; id: GunId | PerkId; lv: number; name: string; text: string; isNew: boolean }
-export interface RunStats { wave: number; kills: number; level: number; time: number; guns: Gun[]; won: boolean; best: number; area: AreaKey }
+export interface RunStats { wave: number; kills: number; level: number; time: number; guns: Gun[]; won: boolean; best: number; area: AreaKey; hp: number }
 
 export interface Hooks {
   dmg(p: THREE.Vector3, n: number, crit: boolean): void;
@@ -67,6 +67,10 @@ export class Game {
   private introT = 0; private introMax = 3.3;
   showNumbers = true;
   endT = -1;
+  /** the title stage (0.5.0): idle bits on a timer, a wave hello when a menu button is pressed */
+  private idleKind: 'twirl' | 'sniff' | 'look' | '' = ''; private idleT = 0; private idleNext = 2.5; private helloT = -1;
+  private podium = new THREE.Group(); private stars = new THREE.Group(); private pets: { a: number; r: number; k: Kind; ph: number }[] = [];
+  private stageT = 0;
   private fired = false;
   private grid = new Map<number, Enemy[]>();
   private shotPools: Record<string, Pool>;
@@ -125,6 +129,14 @@ export class Game {
 
   /** Best wave reached in an area (11 = cleared). The meadow keeps its 0.1.0 key. */
   static bestKey(k: AreaKey): string { return k === 'meadow' ? 'squeakshot.best' : 'squeakshot.best.' + k; }
+  /** The scrapbook (0.5.0): every critter kind and boss Biscuit has met, kept between visits. */
+  private static seenSet: Set<string> | null = null;
+  static seen(): Set<string> {
+    if (!Game.seenSet) { Game.seenSet = new Set(); try { for (const k of JSON.parse(localStorage.getItem('squeakshot.seen') || '[]')) Game.seenSet.add(String(k)); } catch { /* ignore */ } }
+    return Game.seenSet;
+  }
+  static see(k: string): void { const s = Game.seen(); if (s.has(k)) return; s.add(k); try { localStorage.setItem('squeakshot.seen', JSON.stringify([...s])); } catch { /* ignore */ } }
+
   static bestOf(k: AreaKey): number { try { return Number(localStorage.getItem(Game.bestKey(k)) || 0); } catch { return 0; } }
 
   /** Swap in an area's boss and its volley colour (the world itself is rebuilt by World.build). */
@@ -138,7 +150,39 @@ export class Game {
     this.critters.setShadow(k === 'meadow' || k === 'doorstep' ? 0x1d4a1a : 0x2a2030);
     this.fx.printColour = ({ meadow: 0x2f5a1f, doorstep: 0x4a3a2a, kitchen: 0x6a4a30, toys: 0x5a3a5a, bath: 0x3a6a8a, cellar: 0x141018 } as Record<AreaKey, number>)[k];
     this.fx.clear();
+    this.buildStage();
   }
+
+  /** The winner's podium (a cheese wheel with a rosette) and the dizzy stars for a loss. */
+  private buildStage(): void {
+    const P = this.podium;
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.0, 0.5, 40), toon(0xffd25c));
+    wheel.position.y = 0.25; wheel.castShadow = wheel.receiveShadow = true; P.add(wheel);
+    const rind = new THREE.Mesh(new THREE.TorusGeometry(0.97, 0.05, 8, 40), toon(0xe8a93a)); rind.rotation.x = Math.PI / 2; rind.position.y = 0.5; P.add(rind);
+    for (let i = 0; i < 9; i++) {
+      const a = i / 9 * Math.PI * 2 + (i % 2) * 0.2, y = 0.13 + (i % 3) * 0.12;
+      const hole = new THREE.Mesh(new THREE.CircleGeometry(0.05 + (i % 3) * 0.025, 14), toon(0xd8962a, { rim: false }));
+      hole.position.set(Math.sin(a) * 0.985, y, Math.cos(a) * 0.985); hole.lookAt(hole.position.x * 2, y, hole.position.z * 2); P.add(hole);
+    }
+    for (let i = 0; i < 5; i++) { const t = new THREE.Mesh(new THREE.CircleGeometry(0.06 + (i % 2) * 0.03, 12), toon(0xd8962a, { rim: false })); t.rotation.x = -Math.PI / 2; t.position.set(Math.sin(i * 2.4) * 0.6, 0.502, Math.cos(i * 2.4) * 0.6); P.add(t); }
+    // the rosette on the front, with a gold "1"
+    const ros = new THREE.Group(); ros.position.set(0, 0.28, 1.02); P.add(ros);
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.04, 20), toon(0xff5a7a)); disc.rotation.x = Math.PI / 2; ros.add(disc);
+    const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.05, 20), toon(0xffc83d)); inner.rotation.x = Math.PI / 2; inner.position.z = 0.01; ros.add(inner);
+    for (const sx of [-1, 1]) { const tail = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.26, 0.02), toon(0xff5a7a)); tail.position.set(sx * 0.07, -0.24, -0.01); tail.rotation.z = sx * 0.25; ros.add(tail); }
+    P.visible = false; this.scene.add(P);
+    // three little gold stars that circle a dazed head
+    const shape = new THREE.Shape();
+    for (let i = 0; i < 10; i++) { const r = i % 2 ? 0.05 : 0.12, a = i / 10 * Math.PI * 2; if (i) shape.lineTo(Math.sin(a) * r, Math.cos(a) * r); else shape.moveTo(0, r); }
+    const sg = new THREE.ExtrudeGeometry(shape, { depth: 0.04, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 1 }); sg.center();
+    for (let i = 0; i < 3; i++) { const st = new THREE.Mesh(sg, toon(0xffd84a, { emissive: 0x5a3a00 })); this.stars.add(st); }
+    this.stars.visible = false; this.scene.add(this.stars);
+    // a few critters bounce about behind Biscuit on the title screen
+    this.pets = [{ a: -0.9, r: 3.2, k: 'gummy', ph: 0 }, { a: 0.4, r: 3.8, k: 'buzz', ph: 1.3 }, { a: 1.3, r: 3.0, k: 'mini', ph: 2.1 }, { a: -0.2, r: 4.6, k: 'chomper', ph: 0.7 }];
+  }
+
+  /** A wave hello (title screen, when a menu button is pressed). */
+  heroWave(): void { if (this.phase === 'menu' && this.helloT < 0) this.helloT = 0; }
 
   // ------------------------------------------------------------------ flow
 
@@ -151,6 +195,7 @@ export class Game {
     this.enemies = []; this.shots = []; this.crumbs = [];
     this.wave = 0; this.queue = []; this.breather = 1.2; this.bossOn = false; this.boss.root.visible = false; this.hooks.bossBar(false, 0);
     this.slowMo = 1; this.endT = -1; this.shockR = -1; this.hitStop = 0; this.camKick = 0; this.fx?.clear(); this.ringGeoBossShock.visible = false; this.bossRing.visible = false;
+    this.podium.visible = false; this.stars.visible = false; this.stageT = 0;
     const sw = Number(Q.get('wave') || 0);
     if (sw > 1) { this.wave = sw - 1; for (let i = 1; i < Math.min(sw, 8); i++) this.applyCard(this.offer()[0]); }
   }
@@ -222,8 +267,13 @@ export class Game {
   private menuIdle(dt: number): void {
     this.time += dt;
     this.px = 0; this.pz = 8;
-    this.camYaw = Math.PI + 0.5 + Math.sin(this.time * 0.15) * 0.2;
+    this.camYaw = Math.PI + 0.5 + Math.sin(this.time * 0.15) * 0.25;
     this.facing = this.camYaw + 0.35 + Math.sin(this.time * 0.5) * 0.15;
+    // idle bits: twirl the popper, sniff the air, look about
+    if (this.idleKind) { this.idleT += dt / (this.idleKind === 'twirl' ? 1.1 : this.idleKind === 'sniff' ? 0.9 : 1.6); if (this.idleT >= 1) { this.idleKind = ''; this.idleNext = 2.5 + Math.random() * 3; } }
+    else if ((this.idleNext -= dt) <= 0) { const r = Math.random(); this.idleKind = r < 0.45 ? 'twirl' : r < 0.75 ? 'sniff' : 'look'; this.idleT = 0; if (this.idleKind === 'twirl') this.audio.play('tick', 0.25, 1.6); }
+    if (this.idleKind === 'look') this.facing += Math.sin(this.idleT * Math.PI) * 0.6;
+    if (this.helloT >= 0) { this.helloT += dt / 1.2; if (this.helloT >= 1) this.helloT = -1; }
   }
 
   private step(dt: number): void {
@@ -505,6 +555,7 @@ export class Game {
       }
     }
     const hp = K.hp * this.A.hp * (1 + (this.wave - 1) * 0.12);
+    Game.see(kind);
     this.enemies.push({ kind, x: x!, z: z!, y: 0, vx: 0, vz: 0, hp, max: hp, r: K.r, yaw: 0, t: Math.random() * 10, flash: 0, spawn: 0, cd: rand(1.5, 3), acorn: 0, dead: false, kx: 0, kz: 0 });
     this.fx.puff(x!, 0.3, z!, K.r * 1.2, 0xfff6ea, 0.4, 0.4);
   }
@@ -650,6 +701,7 @@ export class Game {
   private bossScale(): number { return 1 + this.bossSquash * 0.1; }
 
   private startBoss(): void {
+    Game.see('boss:' + this.area);
     this.bossOn = true; this.bossHp = this.B.hp; this.boss.root.visible = true;
     const a = Math.atan2(-this.pz, -this.px);
     this.bossX = Math.cos(a) * 10; this.bossZ = Math.sin(a) * 10; this.bossY = 30; this.bossVy = -10;
@@ -782,9 +834,14 @@ export class Game {
   private finish(): void {
     const won = this.hp > 0;
     this.phase = won ? 'won' : 'over'; this.input.enabled = false;
+    this.stageT = 0;
+    // face the camera on a stage: the winner on a cheese-wheel podium, the loser sat down dazed
+    this.camYaw = this.facing - 0.35;
+    if (won) { this.podium.position.set(this.px, 0, this.pz); this.podium.rotation.y = this.facing; this.podium.visible = true; this.fx.ring(this.px, this.pz, 0.4, 2.4, 0xffd25c, 0.6); this.fx.sparkle(this.px, 0.6, this.pz, 24, 1.4); }
+    else { this.stars.visible = this.hero.sits === true; this.enemies = this.enemies.filter(e => Math.hypot(e.x - this.px, e.z - this.pz) > 5); }
     const reached = won ? BOSS_WAVE + 1 : this.wave;
     if (reached > this.best) { this.best = reached; try { localStorage.setItem(Game.bestKey(this.area), String(reached)); } catch { /* ignore */ } }
-    this.hooks.end({ wave: this.wave, kills: this.kills, level: this.level, time: this.time, guns: this.guns.map(g => ({ ...g })), won, best: this.best, area: this.area });
+    this.hooks.end({ wave: this.wave, kills: this.kills, level: this.level, time: this.time, guns: this.guns.map(g => ({ ...g })), won, best: this.best, area: this.area, hp: Math.max(0, this.hp / this.maxHp) });
   }
 
   /** Swap in another hero model (the Tripo Biscuit once it has loaded), in the same place. */
@@ -799,13 +856,24 @@ export class Game {
 
   private draw(dt: number, rawDt: number): void {
     const H = this.hero;
-    H.root.position.set(this.px, 0, this.pz);
+    const onStage = this.phase === 'won' || this.phase === 'over';
+    if (onStage) this.stageT += rawDt;
+    H.root.position.set(this.px, this.phase === 'won' && this.podium.visible ? Math.min(0.5, this.stageT * 3) : 0, this.pz);
     H.root.rotation.y = this.facing;
     const sp = Math.hypot(this.pvx, this.pvz);
     const side = (this.pvx * Math.cos(this.facing) - this.pvz * Math.sin(this.facing)) / 6.5;
     const animDt = this.phase === 'play' ? dt : rawDt;
-    H.update({ dt: animDt, speed: this.phase === 'menu' ? 0 : sp, moving: this.phase === 'play' && sp > 0.5 && this.roll < 0, roll: this.roll, hurt: Math.max(0, this.hurtT), fired: this.fired, lean: Math.max(-1, Math.min(1, side)), cheer: this.phase === 'won' || (this.endT >= 0 && this.hp > 0) });
-    if (this.hp <= 0 && this.phase !== 'menu') { H.root.rotation.z = Math.min(1.4, H.root.rotation.z + rawDt * 3); } else H.root.rotation.z = 0;
+    H.update({ dt: animDt, speed: this.phase === 'menu' ? 0 : sp, moving: this.phase === 'play' && sp > 0.5 && this.roll < 0, roll: this.roll, hurt: Math.max(0, this.hurtT), fired: this.fired, lean: Math.max(-1, Math.min(1, side)), cheer: this.phase === 'won' || (this.endT >= 0 && this.hp > 0),
+      twirl: this.phase === 'menu' && this.idleKind === 'twirl' ? this.idleT : -1, sniff: this.phase === 'menu' && this.idleKind === 'sniff' ? this.idleT : -1,
+      wave: this.phase === 'menu' ? this.helloT : -1, dazed: this.phase === 'over' && H.sits === true });
+    if (this.stars.visible) {
+      const t = performance.now() / 1000;
+      this.stars.position.set(this.px, 1.55 + Math.sin(t * 2) * 0.04, this.pz);
+      this.stars.children.forEach((st, i) => { const a = t * 2.4 + i / 3 * TAU; st.position.set(Math.cos(a) * 0.5, Math.sin(a * 2) * 0.06, Math.sin(a) * 0.5); st.rotation.set(0, this.camYaw + Math.sin(t * 5 + i) * 0.5, Math.sin(t * 3 + i) * 0.4); st.scale.setScalar(1.3); });
+    }
+    // winner's confetti
+    if (this.phase === 'won' && Math.random() < rawDt * 4) { const c = [0xff5a7a, 0xffc83d, 0x7ddb8a, 0x4fb2f0, 0x9c7be8][Math.floor(Math.random() * 5)]; this.fx.pop(this.px + rand(-2.5, 2.5), 2.5 + rand(0, 1.5), this.pz + rand(-2.5, 2.5), c, 0.6); }
+    if (this.hp <= 0 && this.phase !== 'menu' && !(this.phase === 'over' && H.sits)) { H.root.rotation.z = Math.min(1.4, H.root.rotation.z + rawDt * 3); } else H.root.rotation.z = 0;
     this.fired = false;
 
     const C = this.critters; C.begin();
@@ -818,6 +886,18 @@ export class Game {
       const sp2 = e.spawn < 1 ? 1 - Math.pow(1 - e.spawn, 3) * Math.cos(e.spawn * 9) * 0.9 : 1;
       const blink = ((e.t * 0.37 + e.max * 0.13) % 1) < 0.035 ? 0.12 : 1;
       C.add({ kind: e.kind, x: e.x, y: e.y, z: e.z, yaw: e.yaw, sx: sp2 * (1 + pulse * 0.6 + jig * 0.22), sy: sp2 * (1 - pulse - jig * 0.28), flash: e.flash, blink });
+    }
+    if (this.phase === 'menu') {
+      const t = performance.now() / 1000;
+      for (const p of this.pets) {
+        // behind Biscuit as the camera sees him, bobbing about a home spot
+        const a = this.camYaw + p.a * 0.8 + Math.sin(t * 0.4 + p.ph) * 0.25, r = p.r + Math.sin(t * 0.7 + p.ph) * 0.4;
+        const x = this.px - Math.sin(a) * r, z = this.pz - Math.cos(a) * r;
+        const hop = Math.abs(Math.sin(t * 3.2 + p.ph)), fly = p.k === 'buzz';
+        const y = fly ? 1.1 + Math.sin(t * 2 + p.ph) * 0.2 : hop * 0.55;
+        const sq = fly ? 0 : Math.pow(1 - hop, 6) * 0.3;
+        C.add({ kind: p.k, x, y, z, yaw: Math.atan2(this.px - x, this.pz - z) + Math.sin(t + p.ph) * 0.4, sx: 1 + sq * 0.6, sy: 1 - sq, flash: 0, blink: ((t * 0.3 + p.ph) % 1) < 0.04 ? 0.12 : 1 });
+      }
     }
     C.shadow(this.px, this.pz, 0.5);
     if (this.bossOn) C.shadow(this.bossX, this.bossZ, this.B.r * (1 - Math.min(0.5, this.bossY / 14)));
@@ -870,7 +950,7 @@ export class Game {
     ap.end();
     const mp = this.markerPool; mp.begin(); mp.end();
 
-    this.fx.update(rawDt * (this.phase === 'play' ? (this.hitStop > 0 ? 0.08 : this.slowMo) : this.phase === 'menu' ? 1 : 0.0001));
+    this.fx.update(rawDt * (this.phase === 'play' ? (this.hitStop > 0 ? 0.08 : this.slowMo) : this.phase === 'menu' || this.phase === 'won' || this.phase === 'over' ? 1 : 0.0001));
     this.bubbleT.value += rawDt;
     this.world.update(rawDt, this.hero.root.position);
   }
@@ -883,10 +963,12 @@ export class Game {
   private updateCamera(dt: number): void {
     const cam = this.camera;
     const fx = -Math.sin(this.camYaw), fz = -Math.cos(this.camYaw);
-    const dist = this.phase === 'menu' ? 4.2 : 7.6, h = this.phase === 'menu' ? 1.6 : 4.0;
+    const stage = this.phase === 'menu' || this.phase === 'won' || this.phase === 'over';
+    const won = this.phase === 'won';
+    const dist = this.phase === 'menu' ? 4.2 + Math.sin(this.time * 0.11) * 0.35 : stage ? (won ? 5.2 : 4.4) : 7.6, h = this.phase === 'menu' ? 1.6 + Math.sin(this.time * 0.17) * 0.15 : stage ? (won ? 2.1 : 1.5) : 4.0;
     let pos = v3.set(this.px - fx * dist, h, this.pz - fz * dist);
     let look = new THREE.Vector3(this.px + fx * 4.5, 0.9, this.pz + fz * 4.5);
-    if (this.phase === 'menu') { const rx = Math.cos(this.camYaw), rz = -Math.sin(this.camYaw); const side = innerWidth > 700 ? 1.15 : 0; look.set(this.px - rx * side, 0.95, this.pz - rz * side); }
+    if (stage) { const rx = Math.cos(this.camYaw), rz = -Math.sin(this.camYaw); const side = innerWidth > 700 ? (this.phase === 'menu' ? 1.75 : 1.5) : 0; look.set(this.px - rx * side, won ? 1.3 : 0.95, this.pz - rz * side); }
     if (this.introT > 0 && this.bossOn) {
       this.introT -= dt;
       const bx = this.bossX, bz = this.bossZ;
@@ -899,11 +981,11 @@ export class Game {
       if (this.introT <= 0) this.camYaw = Math.atan2(-(bx - this.px), -(bz - this.pz));
     }
     if (this.camOverride) { pos = this.camOverride.pos; look = this.camOverride.look; }
-    const k = 1 - Math.exp(-dt * (this.introT > 0 ? 6 : this.phase === 'menu' ? 3 : 12));
+    const k = 1 - Math.exp(-dt * (this.introT > 0 ? 6 : stage ? 3 : 12));
     this.camPos.lerp(pos, k); this.camLook.lerp(look, k);
     // keep the camera inside the clearing's grass wall (and the clutter round the house rooms): pull it in and up
     const cr = Math.hypot(this.camPos.x, this.camPos.z), lim = ARENA_R + 0.5;
-    if (cr > lim && !this.camOverride) { this.camPos.x *= lim / cr; this.camPos.z *= lim / cr; this.camPos.y = Math.max(this.camPos.y, 4 + (cr - lim) * 0.5); }
+    if (cr > lim && !this.camOverride && !stage) { this.camPos.x *= lim / cr; this.camPos.z *= lim / cr; this.camPos.y = Math.max(this.camPos.y, 4 + (cr - lim) * 0.5); }
     cam.position.copy(this.camPos);
     if (this.camKick > 0) { cam.position.addScaledVector(v3.copy(this.camPos).sub(this.camLook).normalize(), this.camKick); this.camKick = Math.max(0, this.camKick - dt * 2.5); }
     if (this.camShake > 0) { cam.position.x += (Math.random() - 0.5) * this.camShake; cam.position.y += (Math.random() - 0.5) * this.camShake; this.camShake = Math.max(0, this.camShake - dt * 1.6); }

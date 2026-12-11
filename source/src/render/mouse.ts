@@ -37,10 +37,14 @@ export interface MousePose {
   fired: boolean;        // a shot went this frame
   lean: number;          // sideways lean (-1..1)
   cheer?: boolean;
+  twirl?: number;        // 0..1 through a popper twirl (title screen), or -1
+  wave?: number;         // 0..1 through a wave hello, or -1
+  sniff?: number;        // 0..1 through a sniff, or -1
+  dazed?: boolean;       // sat down with stars round his head (lost)
 }
 
 /** What the game needs from a hero model (the code-made one or the Tripo one). */
-export interface Hero { root: THREE.Group; gun: THREE.Group; muzzle: THREE.Object3D; update(p: MousePose): void }
+export interface Hero { root: THREE.Group; gun: THREE.Group; muzzle: THREE.Object3D; update(p: MousePose): void; /** can sit down dazed (else he tips over) */ sits?: boolean }
 
 export class MouseModel implements Hero {
   root = new THREE.Group();

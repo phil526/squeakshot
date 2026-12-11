@@ -11,6 +11,7 @@ import { UI } from './ui';
 import { AREAS, type AreaKey } from './data';
 import { Post } from './render/post';
 import { loadTripoMouse } from './render/tripoMouse';
+import { installPortraits } from './render/portrait';
 
 const Q = new URLSearchParams(location.search);
 const app = document.getElementById('app')!;
@@ -73,6 +74,7 @@ if (Q.has('autostart')) ui.play(); else ui.title();
 
 const fixed = Q.has('test');
 let last = performance.now();
+if (Q.has('portraits')) installPortraits(game);
 (window as unknown as { __sq: unknown }).__sq = { game, ui, input, audio, world, renderer, scene, camera, post };
 function frame(now: number): void {
   const dt = fixed ? 1 / 30 : Math.min(0.05, (now - last) / 1000);
