@@ -181,7 +181,7 @@ export class Audio {
     const ctx = this.ctx; if (!ctx || !this.musicGain) return;
     if (!force && this.song?.key === k) return;
     const now = ctx.currentTime;
-    if (this.song) { const old = this.song; old.g.gain.setTargetAtTime(0, now, 0.25); setTimeout(() => { try { old.src.stop(); } catch { /* ignore */ } }, 1500); this.song = null; }
+    if (this.song) { const old = this.song; old.g.gain.setTargetAtTime(0, now, 0.45); setTimeout(() => { try { old.src.stop(); } catch { /* ignore */ } }, 2600); this.song = null; }
     if (!k) return;
     let b = this.songs.get(k);
     if (!b) {
@@ -191,7 +191,7 @@ export class Audio {
     const src = ctx.createBufferSource(); src.buffer = b; src.loop = true;
     // skip the few milliseconds of mp3 encoder padding at each end so the loop has no gap
     if (b.numberOfChannels && b.duration > 1) { src.loopStart = 0.03; src.loopEnd = b.duration - 0.03; }
-    const g = ctx.createGain(); g.gain.value = 0; g.gain.setTargetAtTime(1, now, 0.3);
+    const g = ctx.createGain(); g.gain.value = 0; g.gain.setTargetAtTime(1, now + 0.15, 0.55);
     src.connect(g); g.connect(this.musicGain); src.start(0, src.loopStart);
     this.song = { key: k, src, g };
   }

@@ -35,8 +35,27 @@ Toy Room (Mister Springles), Bathroom (Admiral Quackers), Basement (King Dustbun
 7+10 render/post.ts: depth blur, grade and vignette per area (GRADES; off with ?low or ?nopost).
 8 boss entrances: camera sweep + title card (ui.bossCard). 9 paw prints, roll dust, sparkles.
 
+0.5.0 (11 Dec): Philip asked 10 menu/UI ideas, then "add all 10."
+- Title stage (game.ts menuIdle/heroWave): Biscuit twirls the popper, sniffs, looks about, waves when a button is pressed;
+  4 critters bounce behind him (game.pets); camera drifts. Logo: letters drop in and jiggle, cork + crumbs (ui.css);
+  a painted assets/ui/logo.webp replaces the type logo when present.
+- Buttons: Blender renders tools/blender/make_buttons.py -> assets/ui/sq_btn_{candy,cheese,block}.webp (.btn.big = candy,
+  default = cheese, .btn.alt = toy block), squash on press.
+- HUD: Biscuit's face + cheese health bar with bites, jelly XP bar, bunting per wave + swinging sign, candy popped
+  counter, guns in toy crates; hit shake + red edge flash, star bursts on level up, wave/get-ready banners hang on ropes.
+- Level up: trading cards (gold = new gun, silver = gun level, purple = perk, green = treat) flip in, foil shine,
+  tilt to the pointer; the pick flies into its crate.
+- Area picker: storybook cut-away house (HOUSE_SVG in ui.ts, UI.SPOTS), boss portraits as silhouettes until met,
+  best-wave stickers, Biscuit token hops to the room, door opens, wipe in.
+- Portraits: assets/ui/portraits/*.webp rendered from the game models with ?portraits (render/portrait.ts, window.__portrait).
+- Pause = scrapbook: buttons on the left page, critter photos on the right (Game.seen(), localStorage 'squeakshot.seen');
+  SCRAPBOOK on the title too. Settings and how-to look hand drawn.
+- Win: cheese-wheel podium + confetti; lose: Biscuit sits dazed with stars (Hero.sits); panel on the left with stats
+  ticking up and a grade stamp (S/A/B on a win by health left, C/D on a loss by wave).
+- Transitions: ui.wipe() mouse-hole iris; music crossfades slower (audio.ts).
+
 - Build: `npm install && npm run build && node scripts/artifact.mjs out/squeakshot-artifact.html` (Claude link page).
-- Test switches: `?autostart`, `?god`, `?bot` (runs in circles), `?wave=N` (start at wave N with N-1 random cards), `?test` (fixed 1/30 s steps), `?xbox`, `?arcade`, `?low`, `?nopost`, `?codemouse`.
+- Test switches: `?autostart`, `?god`, `?bot` (runs in circles), `?wave=N` (start at wave N with N-1 random cards), `?test` (fixed 1/30 s steps), `?xbox`, `?arcade`, `?low`, `?nopost`, `?codemouse`, `?portraits`.
   `window.__sq` = { game, ui, input, audio, world, renderer, scene, camera }.
 - Code: src/game.ts (rules, guns, waves, boss, camera), src/data.ts (all tuning: critters, waves, guns, perks),
   src/render/mouse.ts (procedural hero + animation), src/render/critters.ts (instanced critters + boss model),
