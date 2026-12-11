@@ -9,6 +9,8 @@ import { World } from './render/world';
 import { Game } from './game';
 import { UI } from './ui';
 import { AREAS, type AreaKey } from './data';
+import { Post } from './render/post';
+import { loadTripoMouse } from './render/tripoMouse';
 
 const Q = new URLSearchParams(location.search);
 const app = document.getElementById('app')!;
@@ -26,6 +28,7 @@ app.append(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, 0.1, 900);
 
+const post = new Post(renderer, !low && !Q.has('nopost'));
 const input = new Input();
 const audio = new Audio();
 const world = new World(scene, low ? 'low' : 'high');
@@ -42,10 +45,14 @@ const game = new Game(scene, camera, world, input, audio, {
   end: s => ui.end(s),
   bossBar: (s, k, n) => ui.bossBar(s, k, n),
   shake: () => game.shake(),
+  bossCard: (n, t, c) => ui.bossCard(n, t, c),
 });
 ui.game = game;
 game.setArea(firstArea);
-ui.loadArea = k => { world.build(k); game.setArea(k); try { localStorage.setItem('squeakshot.area', k); } catch { /* ignore */ } };
+post.setArea(firstArea, true);
+// the Tripo-made Biscuit replaces the code-made one as soon as it has decoded (?codemouse keeps the old one)
+if (!Q.has('codemouse')) void loadTripoMouse().then(h => { if (h) game.setHero(h); });
+ui.loadArea = k => { world.build(k); game.setArea(k); post.setArea(k, true); try { localStorage.setItem('squeakshot.area', k); } catch { /* ignore */ } };
 ui.apply();
 input.attachDrag(renderer.domElement);
 input.onGesture = () => audio.unlock();
@@ -66,13 +73,13 @@ if (Q.has('autostart')) ui.play(); else ui.title();
 
 const fixed = Q.has('test');
 let last = performance.now();
-(window as unknown as { __sq: unknown }).__sq = { game, ui, input, audio, world, renderer, scene, camera };
+(window as unknown as { __sq: unknown }).__sq = { game, ui, input, audio, world, renderer, scene, camera, post };
 function frame(now: number): void {
   const dt = fixed ? 1 / 30 : Math.min(0.05, (now - last) / 1000);
   last = now;
   game.update(dt);
   ui.frame(dt);
-  renderer.render(scene, camera);
+  post.render(scene, camera, dt);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

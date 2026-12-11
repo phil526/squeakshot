@@ -101,6 +101,17 @@ export class UI {
     (this.bossEl.querySelector('i') as HTMLElement).style.width = `${k * 100}%`;
   }
 
+  /** A boss's title card: film bars close in, two candy stripes sweep across with the name and the title. */
+  private cardEl: HTMLElement | null = null; private cardT = 0;
+  bossCard(name: string, title: string, colour: number): void {
+    if (!this.cardEl) { this.cardEl = h('div', 'bosscard'); this.root.insertBefore(this.cardEl, this.bannerEl); }
+    const c = '#' + colour.toString(16).padStart(6, '0');
+    this.cardEl.style.setProperty('--bc', c);
+    this.cardEl.innerHTML = `<i class="bar top"></i><i class="bar bot"></i><div class="stripe s1"><span class="tag">BOSS</span><span class="nm">${name}</span></div><div class="stripe s2"><span class="tt">${title}</span></div>`;
+    this.cardEl.classList.remove('on'); void this.cardEl.offsetWidth; this.cardEl.classList.add('on');
+    clearTimeout(this.cardT); this.cardT = window.setTimeout(() => this.cardEl?.classList.remove('on'), 3300);
+  }
+
   private bannerT = 0;
   banner(big: string, small = '', gold = ''): void {
     this.bannerEl.innerHTML = `${gold ? `<div class="gold">${gold}</div>` : ''}<div class="big">${big}</div>${small ? `<div class="small">${small}</div>` : ''}`;

@@ -147,3 +147,31 @@ export function bakeStatic(root: THREE.Object3D, w = 0.05, shadows = true): THRE
   root.add(out);
   return out;
 }
+
+let jellyMat: THREE.MeshToonMaterial | null = null;
+/**
+ * Gummy jelly: the toon steps plus a hard little candy highlight up and to the left (in view space, so it always
+ * catches the eye), a second smaller glint, and a soft brighter glow just inside the edges as if light passes through.
+ */
+export function jelly(): THREE.MeshToonMaterial {
+  if (jellyMat) return jellyMat;
+  const m = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: gradient(), vertexColors: true });
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uRimCol = RIM.colour; sh.uniforms.uRimK = RIM.strength;
+    sh.fragmentShader = 'uniform vec3 uRimCol;\nuniform float uRimK;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', `
+      vec3 vV = normalize(vViewPosition);
+      float rimF = 1.0 - clamp(dot(vV, normal), 0.0, 1.0);
+      outgoingLight += uRimCol * uRimK * smoothstep(0.6, 0.98, rimF) * (0.3 + 0.7 * diffuseColor.rgb);
+      // light through the jelly: the body colour, lifted, in a band inside the edge
+      outgoingLight += diffuseColor.rgb * 0.22 * smoothstep(0.25, 0.75, rimF) * (1.0 - smoothstep(0.8, 1.0, rimF));
+      vec3 hl = normalize(vec3(-0.45, 0.6, 0.66));
+      float sp = dot(normal, normalize(hl + vV));
+      outgoingLight += vec3(1.0) * 0.85 * smoothstep(0.965, 0.975, sp);
+      vec3 hl2 = normalize(vec3(0.5, -0.1, 0.86));
+      outgoingLight += vec3(1.0) * 0.35 * smoothstep(0.988, 0.993, dot(normal, normalize(hl2 + vV)));
+      #include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'sq-jelly';
+  jellyMat = m;
+  return m;
+}
