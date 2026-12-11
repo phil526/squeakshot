@@ -1,6 +1,6 @@
 # Squeakshot
 
-A cute mouse with auto-firing toy guns against waves of gummy critters in a picnic meadow. Three.js browser game (working title).
+A cute mouse with auto-firing toy guns against waves of gummy critters: six areas from a picnic meadow, up to the front door, through the house and down to the basement. Three.js browser game (working title).
 
 Play: https://phil526.github.io/squeakshot/
 

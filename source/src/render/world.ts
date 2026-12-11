@@ -1,20 +1,24 @@
-// Picnic Meadow, the first area: a sunny clearing seen from a mouse's height. A gingham blanket, a giant teapot and
-// teacup, an apple, a cheese wedge, a jam jar, a sandwich and a wicker basket stand in the arena; a wall of tall grass,
-// giant daisies, tulips and toadstools rings it; lollipop trees, rolling hills and puffy clouds beyond.
+// The world Biscuit runs about in. World.build(area) clears the last area and makes the next one: the lights, sky or
+// ceiling, the floor and everything on it (blocks are what the hero and critters bump into). Picnic Meadow is made
+// here: a sunny clearing seen from a mouse's height, a gingham blanket, a giant teapot and teacup, an apple, a cheese
+// wedge, a jam jar, a sandwich and a wicker basket, a wall of tall grass, giant daisies, tulips and toadstools, with
+// lollipop trees, rolling hills and puffy clouds beyond. The five house areas are made in house.ts.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { toon, outline, bakeStatic } from './toon';
+import type { AreaKey } from '../data';
+import { buildHouseArea } from './house';
 
 export const ARENA_R = 30;
 export interface Block { x: number; z: number; r: number }
 
-const SPH = new THREE.SphereGeometry(1, 20, 14);
-const SPH_LO = new THREE.SphereGeometry(1, 12, 8);
+export const SPH = new THREE.SphereGeometry(1, 20, 14);
+export const SPH_LO = new THREE.SphereGeometry(1, 12, 8);
 
-function rng(seed: number): () => number { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+export function rng(seed: number): () => number { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, repeat = 1): THREE.CanvasTexture {
+export function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, repeat = 1): THREE.CanvasTexture {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   draw(c.getContext('2d')!);
   const t = new THREE.CanvasTexture(c);
@@ -24,48 +28,84 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
   return t;
 }
 
-function mesh(geo: THREE.BufferGeometry, colour: number, p: [number, number, number], s: [number, number, number] = [1, 1, 1], r: [number, number, number] = [0, 0, 0]): THREE.Mesh {
+export function mesh(geo: THREE.BufferGeometry, colour: number, p: [number, number, number], s: [number, number, number] = [1, 1, 1], r: [number, number, number] = [0, 0, 0]): THREE.Mesh {
   const m = new THREE.Mesh(geo, toon(colour));
   m.position.set(...p); m.scale.set(...s); m.rotation.set(...r);
   m.castShadow = true; m.receiveShadow = true;
   return m;
 }
 
+export interface Env {
+  bg: number; fog: [number, number, number];
+  hemi: [number, number, number]; sun: [number, number]; sunAt: [number, number, number]; shadow: boolean;
+}
+
 export class World {
   group = new THREE.Group();
   blocks: Block[] = [];
   sun: THREE.DirectionalLight;
+  hemi: THREE.HemisphereLight;
+  area: AreaKey | null = null;
+  /** things that move every frame (clouds, bubbles, a swinging bulb) */
+  anims: ((t: number, dt: number) => void)[] = [];
   private clouds: THREE.Group[] = [];
   private flowers: THREE.Object3D[] = [];
   private t = 0;
+  private sunAt = new THREE.Vector3(14, 26, 10);
 
-  constructor(scene: THREE.Scene, quality: 'high' | 'low') {
-    const G = this.group; scene.add(G);
-    scene.background = new THREE.Color(0x8fd0f7);
-    scene.fog = new THREE.Fog(0xbfe6ff, 70, 260);
-
-    // light: a warm sun and a sky/grass fill
-    scene.add(new THREE.HemisphereLight(0xdff3ff, 0x7cc25a, 1.15));
+  constructor(private scene: THREE.Scene, public quality: 'high' | 'low') {
+    scene.add(this.group);
+    this.hemi = new THREE.HemisphereLight(0xdff3ff, 0x7cc25a, 1.15);
     this.sun = new THREE.DirectionalLight(0xfff4dc, 2.1);
-    this.sun.position.set(14, 26, 10);
     this.sun.castShadow = quality === 'high';
     this.sun.shadow.mapSize.set(2048, 2048);
-    const sc = this.sun.shadow.camera; sc.left = -24; sc.right = 24; sc.top = 24; sc.bottom = -24; sc.near = 1; sc.far = 80;
+    const sc = this.sun.shadow.camera; sc.left = -24; sc.right = 24; sc.top = 24; sc.bottom = -24; sc.near = 1; sc.far = 90;
     this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.03;
-    scene.add(this.sun, this.sun.target);
-
-    this.sky(); this.ground(quality); this.picnic(); this.border(quality); this.far();
-    // hundreds of parts become a couple of draw calls
-    for (const c of this.clouds) bakeStatic(c, 0, false);
-    for (const c of this.clouds) c.userData.keep = true;
-    bakeStatic(this.group, 0.05, true);
+    scene.add(this.hemi, this.sun, this.sun.target);
   }
 
-  private sky(): void {
+  /** Throw away the last area and make this one. */
+  build(k: AreaKey): void {
+    if (this.area === k) return;
+    this.area = k;
+    const G = this.group;
+    G.traverse(o => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      const mat = m.material as THREE.MeshToonMaterial | undefined;
+      if (mat && !Array.isArray(mat) && mat.map) { mat.map.dispose(); mat.dispose(); }
+    });
+    G.clear();
+    this.blocks = []; this.anims = []; this.clouds = []; this.flowers = [];
+    if (k === 'meadow') {
+      this.setEnv({ bg: 0x8fd0f7, fog: [0xbfe6ff, 70, 260], hemi: [0xdff3ff, 0x7cc25a, 1.15], sun: [0xfff4dc, 2.1], sunAt: [14, 26, 10], shadow: true });
+      this.sky(); this.ground(this.quality); this.picnic(); this.border(this.quality); this.far();
+      // hundreds of parts become a couple of draw calls
+      for (const c of this.clouds) bakeStatic(c, 0, false);
+      for (const c of this.clouds) c.userData.keep = true;
+      bakeStatic(this.group, 0.05, true);
+    } else {
+      buildHouseArea(this, k);
+    }
+  }
+
+  setEnv(e: Env): void {
+    this.scene.background = new THREE.Color(e.bg);
+    this.scene.fog = new THREE.Fog(e.fog[0], e.fog[1], e.fog[2]);
+    this.hemi.color.setHex(e.hemi[0]); this.hemi.groundColor.setHex(e.hemi[1]); this.hemi.intensity = e.hemi[2];
+    this.sun.color.setHex(e.sun[0]); this.sun.intensity = e.sun[1];
+    this.sunAt.set(...e.sunAt);
+    this.sun.castShadow = this.quality === 'high' && e.shadow;
+  }
+
+  block(x: number, z: number, r: number): void { this.blocks.push({ x, z, r }); }
+
+  /** Shared with house.ts: the sky dome and its drifting clouds (sky colours top, middle, horizon). */
+  sky(cols: [number, number, number] = [0x3d9ff0, 0x8fd0f7, 0xd8f1ff], cloudN = 14): void {
     const g = new THREE.SphereGeometry(420, 32, 16);
     const m = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { top: { value: new THREE.Color(0x3d9ff0) }, mid: { value: new THREE.Color(0x8fd0f7) }, bot: { value: new THREE.Color(0xd8f1ff) } },
+      uniforms: { top: { value: new THREE.Color(cols[0]) }, mid: { value: new THREE.Color(cols[1]) }, bot: { value: new THREE.Color(cols[2]) } },
       vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: 'uniform vec3 top; uniform vec3 mid; uniform vec3 bot; varying vec3 vP; void main(){ float h = vP.y; vec3 c = h > 0.18 ? mix(mid, top, smoothstep(0.18, 0.7, h)) : mix(bot, mid, smoothstep(-0.02, 0.18, h)); gl_FragColor = vec4(c, 1.0); }',
     });
@@ -74,7 +114,7 @@ export class World {
     // puffy toon clouds
     const r = rng(7);
     const cm = toon(0xffffff, { emissive: 0x3a4a5a });
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < cloudN; i++) {
       const c = new THREE.Group();
       const n = 4 + Math.floor(r() * 4);
       for (let j = 0; j < n; j++) { const b = new THREE.Mesh(SPH_LO, cm); const s = 6 + r() * 7; b.scale.set(s * 1.2, s * 0.75, s); b.position.set((j - n / 2) * 7 + r() * 3, r() * 3, r() * 4); c.add(b); }
@@ -83,6 +123,11 @@ export class World {
       c.userData.a = a; c.userData.d = d; c.userData.v = 0.004 + r() * 0.004;
       this.group.add(c); this.clouds.push(c);
     }
+  }
+  /** Bake the clouds on their own (they move), then everything else. */
+  bakeAll(ink = 0.05): void {
+    for (const c of this.clouds) { bakeStatic(c, 0, false); c.userData.keep = true; }
+    bakeStatic(this.group, ink, true);
   }
 
   private ground(quality: 'high' | 'low'): void {
@@ -127,8 +172,6 @@ export class World {
     }
     this.group.add(dm);
   }
-
-  private block(x: number, z: number, r: number): void { this.blocks.push({ x, z, r }); }
 
   private picnic(): void {
     const G = new THREE.Group(); this.group.add(G);
@@ -296,12 +339,13 @@ export class World {
     }
   }
 
-  /** Clouds drift and flower heads nod; the sun's shadow box follows the hero. */
+  /** Clouds drift, flower heads nod, bubbles bob; the sun's shadow box follows the hero. */
   update(dt: number, focus: THREE.Vector3): void {
     this.t += dt;
     for (const c of this.clouds) { c.userData.a += c.userData.v * dt; c.position.x = Math.cos(c.userData.a) * c.userData.d; c.position.z = Math.sin(c.userData.a) * c.userData.d; }
     for (let i = 0; i < this.flowers.length; i++) this.flowers[i].rotation.z = Math.sin(this.t * 0.8 + i) * 0.06;
-    this.sun.position.set(focus.x + 14, 26, focus.z + 10);
+    for (const f of this.anims) f(this.t, dt);
+    this.sun.position.set(focus.x + this.sunAt.x, this.sunAt.y, focus.z + this.sunAt.z);
     this.sun.target.position.set(focus.x, 0, focus.z);
   }
 }

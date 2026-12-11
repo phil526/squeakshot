@@ -6,7 +6,8 @@ import './ui.css';
 import { type Input, type PadNav, IS_XBOX } from './input';
 import type { Audio } from './audio/audio';
 import type { Game, Card, RunStats } from './game';
-import { GUNS, BOSS_WAVE, gunLevelText, MAX_GUN_LV } from './data';
+import { GUNS, BOSS_WAVE, AREAS, areaIndex, gunLevelText, MAX_GUN_LV, type AreaKey } from './data';
+import { Game as GameCls } from './game';
 import { ICONS } from './icons';
 
 /** "Back to arcade" shows only on the arcade site (or with ?arcade), never on the Claude link. */
@@ -36,6 +37,8 @@ export class UI {
   private back: (() => void) | null = null;
   private screen = '';
   game!: Game;
+  /** set by main: rebuild the world for an area (takes a moment) */
+  loadArea: (k: AreaKey) => void = () => {};
 
   constructor(parent: HTMLElement, private input: Input, private audio: Audio, private camera: THREE.PerspectiveCamera) {
     parent.append(this.root);
@@ -230,21 +233,54 @@ export class UI {
     const el = h('div', 'panel title');
     el.append(h('div', 'logo', `<div class="logo-word"><span>SQUEAK</span><span class="g">SHOT</span></div><div class="logo-sub">ONE TINY MOUSE · ONE BIG PICNIC</div>`));
     const col = h('div', 'col');
-    col.append(this.btn('PLAY', () => this.play(), 'big'));
+    col.append(this.btn('PLAY', () => this.areaPicker(() => this.title()), 'big'));
     col.append(this.btn('HOW TO PLAY', () => this.howTo(() => this.title())));
     col.append(this.btn('SETTINGS', () => this.settingsMenu(() => this.title())));
     if (ARCADE) col.append(this.btn('BACK TO ARCADE', goToArcade, 'danger'));
     el.append(col);
-    if (this.game.best) el.append(h('div', 'best', this.game.best > BOSS_WAVE ? 'BEST: <b>MEADOW CLEARED!</b>' : `BEST: <b>WAVE ${this.game.best}</b>`));
+    const cleared = AREAS.filter(a => GameCls.bestOf(a.key) > BOSS_WAVE).length;
+    if (cleared) el.append(h('div', 'best', `AREAS CLEARED: <b>${cleared} / ${AREAS.length}</b>`));
+    else if (this.game.best) el.append(h('div', 'best', `BEST: <b>WAVE ${this.game.best}</b>`));
     if (IS_XBOX && !this.input.padSeen) el.append(h('div', 'xbox', 'XBOX: HOLD THE MENU BUTTON, THEN CHOOSE <b>USE GAME CONTROLS</b> · HOLD VIEW FOR FULL SCREEN'));
     this.open('title', el, null);
+  }
+
+  /** The six areas in order. All are open; a gold tag marks the ones already cleared. */
+  areaPicker(back: () => void): void {
+    const el = h('div', 'panel areas');
+    el.append(h('h2', '', 'PICK AN AREA'));
+    const row = h('div', 'cards');
+    AREAS.forEach((a, i) => {
+      const best = GameCls.bestOf(a.key), cleared = best > BOSS_WAVE;
+      const tag = cleared ? '★ CLEARED' : best ? `BEST: WAVE ${best}` : `AREA ${i + 1}`;
+      const card = h('button', `card area ${cleared ? 'cleared' : ''}`, `<div class="tag">${tag}</div><div class="ic">${ICONS[a.key]}</div><div class="nm">${a.name}</div><div class="tx">${a.blurb}</div><div class="key">${i + 1}</div>`);
+      card.style.setProperty('--ac', a.colour);
+      card.style.animationDelay = `${i * 0.05}s`;
+      card.addEventListener('click', () => { this.audio.unlock(); this.audio.play('chime'); this.goArea(a.key); });
+      card.addEventListener('pointerenter', () => { const j = this.focusList.indexOf(card); if (j >= 0) { this.focusI = j; this.paintFocus(); } });
+      row.append(card);
+    });
+    el.append(row);
+    el.append(this.btn('BACK', back));
+    this.open('areas', el, back);
+    const cur = areaIndex(this.game.area);
+    if (cur > 0) { this.focusI = cur; this.paintFocus(); }
+  }
+
+  /** Build the area (with a short "loading" card while it is made), then start. */
+  goArea(k: AreaKey): void {
+    this.close();
+    if (this.game.area === k) { this.play(); return; }
+    const ld = h('div', 'loading-area', `OFF TO THE ${AREAS[areaIndex(k)].name.toUpperCase()}…`);
+    this.root.append(ld);
+    requestAnimationFrame(() => requestAnimationFrame(() => { this.loadArea(k); ld.remove(); this.play(); }));
   }
 
   play(): void {
     this.close();
     this.game.start();
     this.apply();
-    this.banner('GET READY!', 'POP THE GUMMY CRITTERS');
+    this.banner('GET READY!', this.game.A.name.toUpperCase());
     const t = this.input.padActive ? 'LEFT STICK RUN · RIGHT STICK TURN · Ⓐ ROLL · YOUR GUNS FIRE BY THEMSELVES'
       : (this.input.touchSeen || matchMedia('(pointer: coarse)').matches) ? 'STICK TO RUN · DRAG ON THE RIGHT TO TURN · ROLL TO DODGE · GUNS FIRE BY THEMSELVES'
       : 'WASD RUN · Q / E OR DRAG TO TURN · SPACE ROLL · YOUR GUNS FIRE BY THEMSELVES';
@@ -286,7 +322,7 @@ export class UI {
       <div><b>Run</b> about the meadow. Your guns <b>aim and fire by themselves</b> at the nearest critter.</div>
       <div><b>Roll</b> to dodge: you can't be hurt mid-roll, even by Sir Wobblesworth's shock rings.</div>
       <div><b>Cheese crumbs</b> fill your level bar. Each level, pick one of three cards: a <b>new gun</b>, a <b>gun upgrade</b> or a <b>perk</b>. Up to six guns at once.</div>
-      <div>Strawberries heal. Survive <b>ten waves</b>; the last is the boss.</div>
+      <div>Strawberries heal. Survive <b>ten waves</b>; the last is the area's boss. Clear an area and Biscuit chases the critters on: up to the front door, through the house and down to the basement.</div>
       <div class="keys"><b>Keyboard</b> WASD or arrows run · Q / E or mouse drag turn · Space roll · Esc pause</div>
       <div class="keys"><b>Controller</b> left stick run · right stick turn · A (or RB / RT) roll · Menu pause</div>
       <div class="keys"><b>Touch</b> stick (or D-pad) run · drag on the right to turn · ROLL button</div>`));
@@ -347,12 +383,15 @@ export class UI {
   end(s: RunStats): void {
     const el = h('div', 'panel end ' + (s.won ? 'won' : 'lost'));
     el.append(h('h2', '', s.won ? 'YOU DID IT!' : 'OH, CRUMBS!'));
-    el.append(h('div', 'sub', s.won ? 'SIR WOBBLESWORTH IS JELLY ON A PLATE' : `BISCUIT WAS BOPPED ON WAVE ${s.wave}`));
+    el.append(h('div', 'sub', s.won ? AREAS[areaIndex(s.area)].boss.beaten : `BISCUIT WAS BOPPED ON WAVE ${s.wave}`));
     const m = Math.floor(s.time / 60), sec = Math.floor(s.time % 60);
     el.append(h('div', 'stats', `<div><b>${s.kills}</b>POPPED</div><div><b>${s.level}</b>LEVEL</div><div><b>${m}:${String(sec).padStart(2, '0')}</b>TIME</div>`));
     el.append(h('div', 'endguns', s.guns.map(g => `<span class="ic" title="${GUNS[g.id].name}">${ICONS[g.id]}<i>${g.lv}</i></span>`).join('')));
     const col = h('div', 'col');
-    col.append(this.btn('PLAY AGAIN', () => this.play(), 'big'));
+    const next = AREAS[areaIndex(s.area) + 1];
+    if (s.won && next) col.append(this.btn(`NEXT: ${next.name.toUpperCase()}`, () => this.goArea(next.key), 'big'));
+    col.append(this.btn(s.won ? 'PLAY AGAIN' : 'TRY AGAIN', () => this.play(), s.won && next ? '' : 'big'));
+    col.append(this.btn('PICK AN AREA', () => { this.game.reset(); this.game.phase = 'menu'; this.areaPicker(() => this.title()); }));
     col.append(this.btn('TITLE', () => { this.game.reset(); this.game.phase = 'menu'; this.title(); }));
     if (ARCADE) col.append(this.btn('BACK TO ARCADE', goToArcade, 'danger'));
     el.append(col);

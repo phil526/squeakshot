@@ -14,7 +14,7 @@ if (!script || !styles || !preboot) throw new Error('build output not recognised
 const page = `<!DOCTYPE html>
 <meta charset="utf-8">
 <title>Squeakshot</title>
-<meta name="claude:search" content="Squeakshot is a cute 3D wave-survival shooter: play Biscuit, a tiny mouse with a cork popper, in a giant picnic meadow. Your guns fire by themselves; dodge, roll and collect cheese crumbs to level up, stack new toy guns and beat ten waves of gummy critters and the giant jelly boss Sir Wobblesworth. Works with keyboard, touch and controller.">
+<meta name="claude:search" content="Squeakshot is a cute 3D wave-survival shooter: play Biscuit, a tiny mouse with a cork popper, from a giant picnic meadow up to the front door and through the house to the basement. Your guns fire by themselves; dodge, roll and collect cheese crumbs to level up, stack new toy guns and beat ten waves of gummy critters and a giant boss in each of six areas. Works with keyboard, touch and controller.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <style>:root{color-scheme:dark}
 ${styles}</style>
