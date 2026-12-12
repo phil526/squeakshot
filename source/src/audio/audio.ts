@@ -9,7 +9,7 @@ import { menuTick, menuChime, CHIME_LEVEL } from './chimes';
 
 export type Sfx = 'cork' | 'pea' | 'seed' | 'bubble' | 'rocket' | 'boom' | 'hit' | 'pop' | 'popBig' | 'crumb' | 'level' | 'hurt' | 'roll' |
   'wave' | 'boss' | 'slam' | 'spit' | 'heal' | 'win' | 'lose' | 'tick' | 'chime' | 'bonk' | 'card' |
-  'zap' | 'squirt' | 'champ' | 'reload' | 'swap';
+  'zap' | 'squirt' | 'champ' | 'reload' | 'swap' | 'squawk' | 'pffft' | 'whirl' | 'windup' | 'sizzle';
 import type { Track } from '../data';
 export type { Track };
 
@@ -58,6 +58,11 @@ function make(): Record<Sfx, Buf> {
     champ: done(mix([amp(osc(0.2, slide(700, 180, 0.03)), decay(0.04)), 1], [amp(filt(noise(0.5, r), 'hp', slide(3000, 6000, 0.2)), hump(0.5, 0.4)), 0.6, 0.04]), 0.7, 0.1),
     reload: done(mix([amp(filt(noise(0.04, r), 'bp', 2600, 3), decay(0.008)), 1], [amp(filt(noise(0.04, r), 'bp', 1800, 3), decay(0.01)), 0.9, 0.12]), 0.35),
     swap: done(amp(filt(noise(0.18, r), 'bp', slide(800, 2600, 0.08), 1.6), hump(0.18)), 0.3),
+    squawk: done(mix([amp(osc(0.32, t => 900 + Math.sin(t * 60) * 260 + (t < 0.1 ? t * 4000 : 400 - t * 600), 'saw'), hump(0.32, 0.4)), 0.8], [amp(filt(noise(0.3, r), 'bp', 2200, 2), hump(0.3, 0.5)), 0.4]), 0.45, 0.05),
+    pffft: done(amp(filt(mix([amp(osc(0.7, t => 90 + Math.sin(t * 38) * 25, 'saw'), hump(0.7, 0.2)), 1], [noise(0.7, r, 'brown'), 0.7]), 'lp', slide(900, 300, 0.6)), hump(0.7, 0.15)), 0.6, 0.12),
+    whirl: done(amp(filt(noise(0.35, r), 'bp', t => 1200 + Math.sin(t * 50) * 700, 3), hump(0.35, 0.5)), 0.3, 0.05),
+    windup: done(mix(...[0, 1, 2, 3, 4, 5].map(i => [amp(filt(noise(0.03, r), 'bp', 3000 + i * 150, 4), decay(0.006)), 0.9, i * 0.055] as [Buf, number, number])), 0.3),
+    sizzle: done(amp(filt(grains(0.5, 80, r, { f0: 3000, f1: 8000 }), 'hp', 2500), hump(0.5, 0.3)), 0.22, 0.1),
     tick: done(menuTick(), CHIME_LEVEL.tick * 2, 0.004),
     chime: done(menuChime(), CHIME_LEVEL.chime * 2.6, 0.15),
   };
