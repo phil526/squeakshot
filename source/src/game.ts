@@ -9,7 +9,8 @@ import { MouseModel, type Hero } from './render/mouse';
 import { Critters } from './render/critters';
 import { makeBoss } from './render/bosses';
 import { Fx, Pool } from './render/fx';
-import { toon, ownToon } from './render/toon';
+import { toon, ownToon, outline } from './render/toon';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Input } from './input';
 import type { Audio } from './audio/audio';
 
@@ -17,7 +18,12 @@ export type Phase = 'menu' | 'play' | 'levelup' | 'paused' | 'over' | 'won';
 
 interface Enemy { kind: Kind; x: number; z: number; y: number; vx: number; vz: number; hp: number; max: number; r: number; yaw: number; t: number; flash: number; spawn: number; cd: number; acorn: number; dead: boolean; kx: number; kz: number;
   /** 0.6.0 hit reactions: a spin from the hit, a stagger (big ones), chilli burn */ spin: number; spinV: number; stun: number; burn: number; burnD: number; burnT: number }
-interface Shot { kind: GunId | 'spit' | 'blob'; age?: number; x: number; y: number; z: number; vx: number; vz: number; vy: number; dmg: number; life: number; r: number; pierce: number; hits: Enemy[]; foe: boolean; blast: number; s: number }
+interface Shot { kind: GunId | 'spit' | 'blob' | 'duck'; age?: number; x: number; y: number; z: number; vx: number; vz: number; vy: number; dmg: number; life: number; r: number; pierce: number; hits: Enemy[]; foe: boolean; blast: number; s: number }
+/** 0.7.0 boss fights: floor markings before attacks, things dropped onto them, room hazards, clones of the boss */
+interface Drop { kind: 'pot' | 'apple' | 'cherry' | 'block'; sx: number; sz: number; arc: boolean; s: number; c: number }
+interface Tele { kind: 'circle' | 'line'; x: number; z: number; r: number; x2: number; z2: number; t: number; max: number; fire?: () => void; follow?: boolean; col?: number; drop?: Drop }
+interface Zone { kind: 'hob' | 'drain' | 'vent'; x: number; z: number; r: number; x2: number; z2: number; t: number; max: number; tick: number; bossHit: boolean }
+interface Kid { root: THREE.Object3D; jelly: THREE.Object3D; x: number; z: number; y: number; vy: number; hp: number; max: number; r: number; s: number; t: number; decoy: boolean; dead: boolean }
 interface Crumb { x: number; z: number; y: number; v: number; t: number; pull: boolean; berry: boolean; vy: number }
 export interface Gun { id: GunId; lv: number; cd: number; ammo: number; rl: number }
 export interface Card { type: 'gun' | 'perk'; id: GunId | PerkId; lv: number; name: string; text: string; isNew: boolean }
@@ -33,6 +39,10 @@ export interface Hooks {
   bossBar(show: boolean, k: number, name?: string): void;
   shake(): void;
   bossCard?(name: string, title: string, colour: number): void;
+  /** King Dustbunny's dust storm round the screen edges, 0 to 1 (0.7.0) */
+  haze?(k: number): void;
+  /** Admiral Quackers' bubble shield over the boss bar, 0 to 1 (0.7.0) */
+  bossShield?(k: number): void;
 }
 
 const Q = new URLSearchParams(location.search);
@@ -40,6 +50,26 @@ const TAU = Math.PI * 2;
 const wrap = (a: number) => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const v3 = new THREE.Vector3();
+/** the bosses' jelly group scale (0.7.0: bigger bosses) */
+const JS = 1.7;
+const RED = 0xff2a4a, AMBER = 0xff9a1a;
+/** distance from a point to a line segment, on the floor */
+function segD(px: number, pz: number, x1: number, z1: number, x2: number, z2: number): number {
+  const lx = x2 - x1, lz = z2 - z1, l2 = lx * lx + lz * lz || 1;
+  const k = Math.max(0, Math.min(1, ((px - x1) * lx + (pz - z1) * lz) / l2));
+  return Math.hypot(px - x1 - lx * k, pz - z1 - lz * k);
+}
+/** A rubber duckling: a body and a head in one piece (its beak is a second pool). */
+function duckGeo(): THREE.BufferGeometry {
+  const b = new THREE.SphereGeometry(1, 14, 10); b.scale(0.42, 0.34, 0.5);
+  const h = new THREE.SphereGeometry(0.24, 12, 8); h.translate(0, 0.38, 0.26);
+  const t = new THREE.ConeGeometry(0.16, 0.3, 8); t.rotateX(-1.2); t.translate(0, 0.16, -0.48);
+  return mergeGeometries([b, h, t])!;
+}
+class Helix extends THREE.Curve<THREE.Vector3> {
+  constructor() { super(); }
+  getPoint(t: number, out = new THREE.Vector3()): THREE.Vector3 { return out.set(Math.cos(t * TAU * 26) * 0.26, Math.sin(t * TAU * 26) * 0.26, t); }
+}
 
 export class Game {
   phase: Phase = 'menu';
@@ -89,6 +119,21 @@ export class Game {
   private hpBg: Pool; private hpFg: Pool; private streaks: Pool; private boltPool: Pool;
   private pickRing: THREE.Group;
   private zapAgain: { t: number; lv: number }[] = [];
+  // 0.7.0 boss fights
+  bossPhase = 1; private bossLast = ''; private bossN = 0; private bossDx = 0; private bossDz = 0; private bossLen = 0; private bossRun = 0;
+  private bossWin = 0; private bossHide = false; private bossSpin = 0; private bossTip = 0; private bossLance = 0; bossShield = 0; private bossShieldMax = 1;
+  private bossDizzy = 0; private tips = 0; private gloveK = 0; private gloveLen = 14; private gloveHit = false;
+  private bossTop = 5; private bossW = 2.4; private decoyC = { x: 0, z: 0, a: 0, real: 0 };
+  private tele: Tele[] = []; private zones: Zone[] = []; private kids: Kid[] = []; private waves: { x: number; z: number; r: number }[] = [];
+  private puddles: { x: number; z: number; r: number; t: number }[] = []; private later: { t: number; fn: () => void }[] = [];
+  private hazardT = 9; private jumpTele: Tele | null = null; private mvTele: Tele | null = null;
+  private telePools!: Record<'disc' | 'fill' | 'edge' | 'line' | 'lineFill' | 'lineEdge', Pool>;
+  private dropPools!: Record<Drop['kind'], Pool>;
+  private puddlePool!: Pool; private wavePool!: Pool; private foamPool!: Pool; private moundPool!: Pool; private swirlPool!: Pool; private beakPool!: Pool;
+  private glove = new THREE.Group(); private spring!: THREE.Mesh; private gloveHead = new THREE.Group();
+  private bullseye = new THREE.Group(); private shieldMesh!: THREE.Mesh; private bossStars = new THREE.Group();
+  private cracks: THREE.Object3D[] = []; private pupils: THREE.MeshToonMaterial[] = []; private lance: THREE.Object3D | null = null; private plate: THREE.Object3D | null = null;
+  private bossCam = 0;
   best = 0;
   god = Q.has('god');
 
@@ -123,7 +168,9 @@ export class Game {
       blob: new Pool(sphere, ownToon(0xff5a7a), 120, g, 0.025),
       chilli: new Pool(sphere, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }), 260, g),
       champ: new Pool(corkG, toon(0xd9a36a), 12, g, 0.02),
+      duck: new Pool(duckGeo(), toon(0xffd23a), 40, g, 0.03),
     };
+    this.beakPool = new Pool(new THREE.ConeGeometry(0.09, 0.22, 8).rotateX(Math.PI / 2).translate(0, 0.36, 0.5), toon(0xff8a2a), 40, g);
     this.shotPools.chilli.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(260 * 3).fill(1), 3);
     // health bars over hurt critters: a dark back and a coloured fill, both facing the camera
     const bar = new THREE.PlaneGeometry(1, 1);
@@ -150,7 +197,8 @@ export class Game {
     const acornG = new THREE.SphereGeometry(1, 12, 10); acornG.scale(0.24, 0.3, 0.24);
     this.acornPool = new Pool(acornG, toon(0xc98a3c), 12, g, 0.025);
     const markG = new THREE.RingGeometry(0.75, 1, 40); markG.rotateX(-Math.PI / 2);
-    this.markerPool = new Pool(markG, new THREE.MeshBasicMaterial({ color: 0xff4f6b, transparent: true, opacity: 0.6, depthWrite: false }), 4, g);
+    this.markerPool = new Pool(markG, new THREE.MeshBasicMaterial({ color: 0xff4f6b, transparent: true, opacity: 0.6, depthWrite: false }), 64, g);
+    this.buildFightBits(g, sphere, bubbleMat);
     this.bossRing = new THREE.Mesh(new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff2a55, transparent: true, opacity: 0.4, depthWrite: false }));
     const edge = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false })); edge.position.y = 0.01; this.bossRing.add(edge);
     this.bossRing.visible = false; g.add(this.bossRing);
@@ -176,13 +224,91 @@ export class Game {
     this.area = k;
     this.scene.remove(this.boss.root);
     this.boss.root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose(); });
+    this.clearFight();
     this.boss = makeBoss(k); this.boss.root.visible = false; this.scene.add(this.boss.root);
+    this.prepBoss();
     (this.shotPools.blob.mesh.material as THREE.MeshToonMaterial).color.setHex(this.B.blob);
     this.best = Game.bestOf(k);
     this.critters.setShadow(k === 'meadow' || k === 'doorstep' ? 0x1d4a1a : 0x2a2030);
     this.fx.printColour = ({ meadow: 0x2f5a1f, doorstep: 0x4a3a2a, kitchen: 0x6a4a30, toys: 0x5a3a5a, bath: 0x3a6a8a, cellar: 0x141018 } as Record<AreaKey, number>)[k];
     this.fx.clear();
     this.buildStage();
+    if (!this.bossStars.children.length && this.stars.children.length) for (let i = 0; i < 5; i++) this.bossStars.add(this.stars.children[0].clone());
+  }
+
+  /** 0.7.0: the pools and props the boss fights need (markings, dropped things, water rings, the spring glove...). */
+  private buildFightBits(g: THREE.Group, sphere: THREE.SphereGeometry, bubbleMat: THREE.Material): void {
+    const flat = (o: number) => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: o, depthWrite: false, toneMapped: false, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    const disc = new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2);
+    const ring = new THREE.RingGeometry(0.9, 1, 48).rotateX(-Math.PI / 2);
+    const lane = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5);
+    const mk = (geo: THREE.BufferGeometry, o: number, n: number) => {
+      const p = new Pool(geo, flat(o), n, g); p.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3); p.mesh.renderOrder = 1; return p;
+    };
+    this.telePools = { disc: mk(disc, 0.22, 64), fill: mk(disc, 0.42, 64), edge: mk(ring, 0.9, 64), line: mk(lane, 0.22, 24), lineFill: mk(lane, 0.42, 24), lineEdge: mk(lane, 0.9, 48) };
+    // a flowerpot with a rim, an apple, a cherry, a toy block
+    const pot = mergeGeometries([new THREE.CylinderGeometry(0.62, 0.45, 0.95, 16), new THREE.CylinderGeometry(0.72, 0.72, 0.22, 16).translate(0, 0.5, 0)])!;
+    const block = new THREE.BoxGeometry(1, 1, 1);
+    this.dropPools = { pot: new Pool(pot, toon(0xd2774a), 16, g, 0.04), apple: new Pool(sphere, toon(0xe8322e), 4, g, 0.04), cherry: new Pool(sphere, toon(0xc8102e), 24, g, 0.03), block: new Pool(block, toon(0xffffff), 12, g, 0.04) };
+    this.dropPools.block.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(12 * 3).fill(1), 3);
+    const pud = new THREE.SphereGeometry(1, 24, 8); pud.scale(1, 0.07, 1);
+    this.puddlePool = new Pool(pud, toon(0xffcfe2), 40, g);
+    this.wavePool = new Pool(new THREE.CylinderGeometry(1, 1, 1, 56, 1, true).translate(0, 0.5, 0), toon(0x7fd6f2, { transparent: true, opacity: 0.72, side: THREE.DoubleSide }), 6, g);
+    this.wavePool.mesh.renderOrder = 3;
+    this.foamPool = new Pool(new THREE.TorusGeometry(1, 0.07, 6, 56).rotateX(Math.PI / 2), toon(0xffffff), 6, g);
+    const mound = new THREE.SphereGeometry(1, 18, 10); mound.scale(1.7, 0.75, 1.7);
+    this.moundPool = new Pool(mound, toon(0x7a5232), 1, g, 0.05);
+    this.swirlPool = new Pool(new THREE.RingGeometry(0.55, 0.68, 24, 1, 0, Math.PI * 0.75).rotateX(-Math.PI / 2), flat(0.75), 8, g);
+    this.swirlPool.mesh.renderOrder = 2;
+    // Mister Springles' spring glove
+    const red = toon(0xe8322e);
+    const fist = new THREE.Mesh(sphere, red); fist.scale.set(0.85, 0.75, 0.95);
+    const thumb = new THREE.Mesh(sphere, red); thumb.scale.setScalar(0.32); thumb.position.set(0.66, 0.12, -0.15);
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.56, 0.45, 16), toon(0xffffff)); cuff.rotation.x = Math.PI / 2; cuff.position.z = -0.8;
+    this.gloveHead.add(fist, thumb, cuff); outline(this.gloveHead, 0.04);
+    this.spring = new THREE.Mesh(new THREE.TubeGeometry(new Helix(), 640, 0.06, 5, false), toon(0xc8ccd6));
+    this.glove.add(this.spring, this.gloveHead); this.glove.visible = false; g.add(this.glove);
+    // the weak spot: a red and white bullseye with a gold middle
+    for (const [r0, r1, c] of [[0.75, 1, 0xff2a4a], [0.5, 0.75, 0xffffff], [0.25, 0.5, 0xff2a4a], [0, 0.25, 0xffd84a]] as const) {
+      const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 36), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
+      m.renderOrder = 8; this.bullseye.add(m);
+    }
+    const back = new THREE.Mesh(new THREE.RingGeometry(0.98, 1.12, 36), new THREE.MeshBasicMaterial({ color: 0x3a1420, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
+    back.renderOrder = 8; this.bullseye.add(back);
+    this.bullseye.visible = false; g.add(this.bullseye);
+    this.shieldMesh = new THREE.Mesh(sphere, bubbleMat); this.shieldMesh.visible = false; this.shieldMesh.renderOrder = 4; g.add(this.shieldMesh);
+    this.bossStars.visible = false; this.scene.add(this.bossStars);
+  }
+
+  /** Measure the area's boss, give it its own pupils (they glow red in the last phase) and hide cracks on it (B7). */
+  private prepBoss(): void {
+    const J = this.boss.jelly;
+    this.boss.root.updateMatrixWorld(true);
+    const box = new THREE.Box3(), body: THREE.Mesh[] = [];
+    J.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.outline && !m.userData.noCrack && m.name !== 'plate') { body.push(m); box.expandByObject(m); } });
+    this.bossTop = box.max.y; this.bossW = Math.max(box.max.x, -box.min.x, box.max.z, -box.min.z);
+    this.lance = J.getObjectByName('lance') ?? null; this.plate = J.getObjectByName('plate') ?? null;
+    const pupil = toon(0x1e1420, { rim: false }), own = ownToon(0x1e1420, { rim: false });
+    this.pupils = [own];
+    J.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && m.material === pupil) m.material = own; });
+    this.cracks = [];
+    const rc = new THREE.Raycaster(), mat = new THREE.MeshBasicMaterial({ color: 0x3a1420 }), seg = new THREE.BoxGeometry(1, 1, 1);
+    for (let i = 0; i < 6; i++) {
+      const a = (i - 2.5) * 0.42 + rand(-0.1, 0.1), h = this.bossTop * (0.2 + (i % 3) * 0.2 + rand(0, 0.08));
+      rc.set(new THREE.Vector3(Math.sin(a) * 14, h, Math.cos(a) * 14), new THREE.Vector3(-Math.sin(a), 0, -Math.cos(a)));
+      const hit = rc.intersectObjects(body, false)[0];
+      if (!hit || !hit.face) continue;
+      const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+      const c = new THREE.Group(); c.position.copy(hit.point).addScaledVector(n, 0.03); c.lookAt(c.position.clone().add(n));
+      let x = 0, y = 0, ang = rand(0, TAU);
+      for (let k = 0; k < 4; k++) {
+        const L = rand(0.24, 0.4); ang += rand(-0.9, 0.9);
+        const m = new THREE.Mesh(seg, mat); m.scale.set(L, 0.06, 0.03); m.position.set(x + Math.cos(ang) * L / 2, y + Math.sin(ang) * L / 2, 0); m.rotation.z = ang; c.add(m);
+        x += Math.cos(ang) * L; y += Math.sin(ang) * L;
+        if (k === 1) { const b = new THREE.Mesh(seg, mat), ba = ang + 1.1; b.scale.set(0.22, 0.05, 0.03); b.position.set(x + Math.cos(ba) * 0.11, y + Math.sin(ba) * 0.11, 0); b.rotation.z = ba; c.add(b); }
+      }
+      c.visible = false; c.traverse(o => { o.userData.noCrack = true; o.userData.noOutline = true; }); J.add(c); this.cracks.push(c);
+    }
   }
 
   /** The winner's podium (a cheese wheel with a rosette) and the dizzy stars for a loss. */
@@ -227,6 +353,7 @@ export class Game {
     this.kills = 0; this.time = 0;
     this.enemies = []; this.shots = []; this.crumbs = [];
     this.wave = 0; this.queue = []; this.breather = 1.2; this.bossOn = false; this.boss.root.visible = false; this.hooks.bossBar(false, 0);
+    this.clearFight(); this.puddles = [];
     this.slowMo = 1; this.endT = -1; this.shockR = -1; this.hitStop = 0; this.camKick = 0; this.fx?.clear(); this.ringGeoBossShock.visible = false; this.bossRing.visible = false;
     this.podium.visible = false; this.stars.visible = false; this.stageT = 0;
     const sw = Number(Q.get('wave') || 0);
@@ -355,7 +482,9 @@ export class Game {
       this.pvx = this.rollDx * 14; this.pvz = this.rollDz * 14;
       if (this.roll >= 1) { this.roll = -1; }
     } else {
-      const tx = dx * this.speed, tz = dz * this.speed;
+      // Baron Von Bundt's icing puddles are sticky
+      const sticky = this.puddles.some(p => Math.hypot(this.px - p.x, this.pz - p.z) < p.r) ? 0.45 : 1;
+      const tx = dx * this.speed * sticky, tz = dz * this.speed * sticky;
       const k = 1 - Math.exp(-dt * 14);
       this.pvx += (tx - this.pvx) * k; this.pvz += (tz - this.pvz) * k;
     }
@@ -410,7 +539,7 @@ export class Game {
 
   // ------------------------------------------------------------------ guns
 
-  private nearest(x: number, z: number, range: number, front = false): { x: number; z: number; y: number; e: Enemy | null } | null {
+  private nearest(x: number, z: number, range: number, front = false): { x: number; z: number; y: number; e: Enemy | null; k?: Kid } | null {
     let best: Enemy | null = null, bs = 1e9;
     const fx = -Math.sin(this.camYaw), fz = -Math.cos(this.camYaw);
     for (const e of this.enemies) {
@@ -420,10 +549,17 @@ export class Game {
       const s = d * (front && (dx * fx + dz * fz) / (d || 1) < -0.2 ? 1.7 : 1);
       if (s < bs) { bs = s; best = e; }
     }
-    if (this.bossOn && this.bossHp > 0) {
-      const d = Math.hypot(this.bossX - x, this.bossZ - z) - this.B.r * 0.6;
-      if (d < range && d < bs) return { x: this.bossX, z: this.bossZ, y: this.bossY + 1.8, e: null };
+    let kid: Kid | null = null;
+    for (const k of this.kids) {
+      if (k.dead) continue;
+      const d = Math.hypot(k.x - x, k.z - z) - k.r * 0.6;
+      if (d < range && d < bs) { bs = d; kid = k; }
     }
+    if (this.bossOn && this.bossHp > 0 && !this.bossHide) {
+      const d = Math.hypot(this.bossX - x, this.bossZ - z) - this.bossR * 0.6;
+      if (d < range && d < bs) return { x: this.bossX, z: this.bossZ, y: this.bossY + 2.6, e: null };
+    }
+    if (kid) return { x: kid.x, z: kid.z, y: kid.y + 2.6 * kid.s, e: null, k: kid };
     return best ? { x: best.x, z: best.z, y: best.y + best.r * 0.8, e: best } : null;
   }
 
@@ -537,18 +673,19 @@ export class Game {
   }
 
   /** The static zapper: a crackle from the muzzle to the target, then jumping on to the nearest critters. */
-  private zap(t: { x: number; z: number; y: number; e: Enemy | null }, L: number): void {
+  private zap(t: { x: number; z: number; y: number; e: Enemy | null; k?: Kid }, L: number): void {
     const G = GUNS.zap;
     let dmg = G.dmg * (L >= 3 ? 1.3 : 1) * this.dmgMult;
     const jumps = 3 + (L >= 2 ? 1 : 0) + (L >= 4 ? 2 : 0);
     this.hero.muzzle.getWorldPosition(v3);
     let from = v3.clone();
     const hit = new Set<Enemy>();
-    let cur: { x: number; y: number; z: number; e: Enemy | null } | null = t;
+    let cur: { x: number; y: number; z: number; e: Enemy | null; k?: Kid } | null = t;
     for (let j = 0; j <= jumps && cur; j++) {
-      const to = new THREE.Vector3(cur.x, cur.e ? cur.e.y + cur.e.r : Math.min(3, this.bossY + 2), cur.z);
+      const to = new THREE.Vector3(cur.x, cur.e ? cur.e.y + cur.e.r : cur.k ? cur.k.y + 2 * cur.k.s : Math.min(4, this.bossY + 2.8), cur.z);
       this.bolt(from, to, j === 0 ? 0.07 : 0.055);
       if (cur.e) { hit.add(cur.e); this.damage(cur.e, dmg, 0, 0); cur.e.stun = Math.max(cur.e.stun, 0.12); }
+      else if (cur.k) this.hitKid(cur.k, dmg);
       else this.hitBoss(dmg, to.x, to.y, to.z);
       this.fx.sparkle(to.x, to.y, to.z, 3, 0.3, [0xfff27a, 0xbff6ff]);
       dmg *= 0.85; from = to;
@@ -613,16 +750,6 @@ export class Game {
     if (e.hp <= 0) this.kill(e);
   }
 
-  private hitBoss(n: number, x: number, y: number, z: number): void {
-    if (!this.bossOn || this.bossHp <= 0) return;
-    const crit = Math.random() < 0.08; if (crit) n *= 2;
-    this.bossHp -= n; this.bossFlash = 1;
-    if (this.showNumbers) this.hooks.dmg(v3.set(x, y + 0.5, z), n, crit, this.boss);
-    this.fx.hitStars(x, y, z, crit ? 4 : 2, crit ? 1.4 : 1.1);
-    if (n >= 25 || crit) this.poof(x, y, z, n >= 45 ? 1.1 : 0.75);
-    if (this.bossHp <= 0) this.bossDown();
-  }
-
   private kill(e: Enemy): void {
     e.dead = true; this.kills++;
     const K = KINDS[e.kind];
@@ -661,7 +788,12 @@ export class Game {
             if (s.pierce-- <= 0) { gone = true; if (s.kind === 'bubble') this.fx.puff(s.x, s.y, s.z, s.s, 0xd8f4ff, 0.2); break; }
           }
         }
-        if (!gone && this.bossOn && this.bossHp > 0 && Math.hypot(this.bossX - s.x, this.bossZ - s.z) < this.B.r * this.bossScale() + s.r) {
+        if (!gone) for (const k of this.kids) {
+          if (k.dead || Math.hypot(k.x - s.x, k.z - s.z) > k.r + s.r) continue;
+          if (s.blast) this.explode(s); else this.hitKid(k, s.dmg);
+          gone = true; break;
+        }
+        if (!gone && this.bossOn && this.bossHp > 0 && !this.bossHide && Math.hypot(this.bossX - s.x, this.bossZ - s.z) < this.bossR * this.bossScale() + s.r) {
           if (s.blast) this.explode(s); else { this.hitBoss(s.dmg, s.x, s.y + 0.6, s.z); this.audio.play('hit', 0.4, 0.8); }
           if (s.kind === 'champ' && !s.blast) this.poof(s.x, s.y + 0.4, s.z, 1, 0xfffbe8);
           gone = true;
@@ -698,7 +830,8 @@ export class Game {
     this.camShake = Math.min(0.5, this.camShake + 0.08);
     if (this.kills - before >= 3) this.hitStop = Math.max(this.hitStop, 0.06);
     for (let i = 0; i < 5; i++) this.fx.puff(s.x + rand(-r, r) * 0.4, 0.5, s.z + rand(-r, r) * 0.4, rand(0.3, 0.5), 0xd8d2c8, 0.7, 1.2);
-    if (this.bossOn && Math.hypot(this.bossX - s.x, this.bossZ - s.z) < r + this.B.r) this.hitBoss(s.dmg, s.x, 2, s.z);
+    for (const k of this.kids) if (!k.dead && Math.hypot(k.x - s.x, k.z - s.z) < r + k.r) this.hitKid(k, s.dmg);
+    if (this.bossOn && Math.hypot(this.bossX - s.x, this.bossZ - s.z) < r + this.bossR) this.hitBoss(s.dmg, s.x, 2.5, s.z);
     s.blast = 0; s.life = 0;
   }
 
@@ -797,7 +930,7 @@ export class Game {
     if (ac && this.bossOn && this.bossHp > 0) {
       for (let i = 0; i < ac.n; i++) {
         const a = this.time * ac.spin + i / ac.n * TAU;
-        if (Math.hypot(this.px + Math.cos(a) * ac.r - this.bossX, this.pz + Math.sin(a) * ac.r - this.bossZ) < this.B.r + 0.3 && (this.bossT % 0.5) < dt) this.hitBoss(ac.dmg, this.bossX, 2, this.bossZ);
+        if (Math.hypot(this.px + Math.cos(a) * ac.r - this.bossX, this.pz + Math.sin(a) * ac.r - this.bossZ) < this.bossR + 0.3 && (this.time % 0.5) < dt) this.hitBoss(ac.dmg, this.bossX, 2, this.bossZ);
       }
     }
     this.enemies = this.enemies.filter(e => !e.dead);
@@ -869,12 +1002,25 @@ export class Game {
     this.audio.play('wave', 0.6);
   }
 
-  // ------------------------------------------------------------------ the boss
+  // ------------------------------------------------------------------ the boss (0.7.0: every boss has its own moves)
 
   private bossScale(): number { return 1 + this.bossSquash * 0.1; }
+  /** Bosses grow a little with each phase. */
+  private bossGrow(): number { return 1 + (this.bossPhase - 1) * 0.06; }
+  get bossR(): number { return this.B.r * this.bossGrow(); }
+
+  private static MOVES: Record<AreaKey, [string, number, number][]> = {
+    meadow: [['jump', 1, 1], ['spit', 0.8, 1], ['charge', 1.5, 1], ['call', 0.5, 1]],
+    doorstep: [['jump', 0.8, 1], ['pots', 1.3, 1], ['burrow', 1.3, 1], ['call', 0.5, 1]],
+    kitchen: [['jump', 0.7, 1], ['spit', 0.6, 1], ['roll', 1.5, 1], ['cherries', 1.2, 1]],
+    toys: [['boing', 1.3, 1], ['punch', 1.3, 1], ['decoy', 1.4, 2], ['call', 0.5, 1]],
+    bath: [['wave', 1.3, 1], ['torpedo', 1.3, 1], ['shield', 1.3, 2], ['spit', 0.6, 1]],
+    cellar: [['hoover', 1.3, 1], ['storm', 1.2, 2], ['jump', 0.8, 1], ['call', 0.7, 1]],
+  };
 
   private startBoss(): void {
     Game.see('boss:' + this.area);
+    this.clearFight();
     this.bossOn = true; this.bossHp = this.B.hp; this.boss.root.visible = true;
     const a = Math.atan2(-this.pz, -this.px);
     this.bossX = Math.cos(a) * 10; this.bossZ = Math.sin(a) * 10; this.bossY = 30; this.bossVy = -10;
@@ -886,72 +1032,507 @@ export class Game {
     this.introT = this.introMax = 3.3;
   }
 
+  /** Everything a boss fight leaves lying about, cleared (a new fight, a reset, the boss beaten). */
+  private clearFight(): void {
+    this.bossPhase = 1; this.bossLast = ''; this.bossN = 0; this.bossHide = false; this.bossTip = 0; this.bossSpin = 0; this.bossLance = 0;
+    this.bossShield = 0; this.gloveK = 0; this.hazardT = 9; this.tips = 0; this.jumpTele = null; this.mvTele = null;
+    this.tele = []; this.zones = []; this.waves = []; this.later = [];
+    for (const k of this.kids) k.root.removeFromParent();
+    this.kids = [];
+    this.hooks.haze?.(0); this.hooks.bossShield?.(0); this.audio.musicRate(1);
+    for (const c of this.cracks) c.visible = false;
+    for (const m of this.pupils) m.emissive.setScalar(0);
+    if (this.lance) this.lance.rotation.x = -1.1;
+  }
+
+  /** A red marking on the floor that fills up, then goes off (B8). Lines use r as their width. */
+  private addTele(t: Partial<Tele> & { kind: Tele['kind']; x: number; z: number; r: number; max: number }): Tele {
+    const T: Tele = { x2: t.x, z2: t.z, t: 0, ...t };
+    this.tele.push(T); return T;
+  }
+
+  /** Something lobbed or dropped onto a marked circle: a flowerpot, an apple, cherries, toy blocks. */
+  private dropTele(kind: Drop['kind'], x: number, z: number, r: number, max: number, arc: boolean, dmg: number, room: boolean, s = 1): void {
+    const l = Math.hypot(x, z), lim = ARENA_R - 1.5; if (l > lim) { x *= lim / l; z *= lim / l; }
+    this.addTele({ kind: 'circle', x, z, r, max, col: room ? AMBER : RED, drop: { kind, sx: this.bossX, sz: this.bossZ, arc, s, c: [0xff5a7a, 0x4fb2f0, 0xffc83d, 0x7ddb8a][Math.floor(Math.random() * 4)] },
+      fire: () => this.smash(kind, x, z, r, dmg, room, s) });
+  }
+
+  private smash(kind: Drop['kind'], x: number, z: number, r: number, dmg: number, room: boolean, s: number): void {
+    switch (kind) {
+      case 'pot': this.fx.sprinkle(x, 0.6, z, 16, 1.4 * s); for (let i = 0; i < 6; i++) this.fx.puff(x + rand(-1, 1) * r * 0.6, 0.3, z + rand(-1, 1) * r * 0.6, rand(0.4, 0.7) * s, 0x7a5232, 0.6, 0.6); this.fx.pop(x, 0.5, z, 0xd2774a, 1.2 * s); this.audio.play('bonk', 0.7, 0.6); break;
+      case 'apple': this.fx.pop(x, 0.6, z, 0xe8322e, 2.2); this.fx.splat(x, z, 0xfff1c8, 2.4); this.poof(x, 0.6, z, 1.4); this.audio.play('popBig', 0.8, 0.8); break;
+      case 'cherry': this.fx.pop(x, 0.4, z, 0xc8102e, 1); this.fx.splat(x, z, 0xb0102a, 1.4); this.audio.play('pop', 0.5, 0.7); break;
+      case 'block': this.fx.ring(x, z, 0.3, r + 0.5, 0xffffff, 0.3); this.poof(x, 0.5, z, 0.8); this.audio.play('bonk', 0.8, 0.5); break;
+    }
+    this.fx.ring(x, z, 0.3, r, room ? 0xffb03a : 0xffffff, 0.35);
+    this.camShake = Math.min(0.5, this.camShake + (room ? 0.18 : 0.06));
+    if (Math.hypot(this.px - x, this.pz - z) < r + 0.3) this.hurt(dmg);
+    if (room && !this.bossHide && Math.hypot(this.bossX - x, this.bossZ - z) < r + this.bossR * 0.6) this.roomHit();
+  }
+
+  /** A room hazard caught the boss (B10): a chunk of damage and a short daze. */
+  private roomHit(): void {
+    if (!this.bossOn || this.bossHp <= 0 || this.bossHide) return;
+    this.hitBoss(this.B.hp * 0.035, this.bossX, 3.5, this.bossZ, true);
+    if (this.bossHp <= 0) return;
+    this.hooks.callout?.('BONK!', 'THE ROOM GOT HIM', '#ffb03a');
+    if (['chase', 'tired', 'spit', 'call', 'pots', 'cherries', 'storm', 'shield'].includes(this.bossState)) this.dizzy(2.4, false);
+  }
+
+  private pickMove(): void {
+    const list = Game.MOVES[this.area].filter(m => m[2] <= this.bossPhase && m[0] !== this.bossLast);
+    let r = Math.random() * list.reduce((s, m) => s + m[1], 0), pick = list[0][0];
+    for (const m of list) { r -= m[1]; if (r <= 0) { pick = m[0]; break; } }
+    this.bossLast = pick; this.bossN = 0; this.startMove(pick);
+  }
+
+  private go(s: string): void { this.bossState = s; this.bossT = 0; }
+
+  private startMove(m: string): void {
+    const R = this.bossR, dx = this.px - this.bossX, dz = this.pz - this.bossZ, d = Math.hypot(dx, dz) || 1, toP = Math.atan2(dx, dz);
+    switch (m) {
+      case 'jump': this.jumpTele = this.addTele({ kind: 'circle', x: this.px, z: this.pz, r: R + 1.2, max: 1.7, follow: true }); this.go('crouch'); break;
+      case 'spit': case 'call': case 'pots': case 'cherries': case 'wave': this.go(m); break;
+      case 'charge':
+        this.bossYaw = toP; this.bossLen = Math.max(10, Math.min(20, d + 7));
+        this.mvTele = this.addTele({ kind: 'line', x: this.bossX, z: this.bossZ, x2: this.bossX + dx / d * this.bossLen, z2: this.bossZ + dz / d * this.bossLen, r: 2 * R + 0.6, max: 0.9 });
+        this.audio.play('boss', 0.5, 1.4); this.go('aim'); break;
+      case 'burrow': this.audio.play('roll', 0.8, 0.45); this.go('dig'); break;
+      case 'roll':
+        this.bossYaw = toP; this.bossLen = Math.max(12, Math.min(24, d + 9)); this.bossRun = 0;
+        this.mvTele = this.addTele({ kind: 'line', x: this.bossX, z: this.bossZ, x2: this.bossX + dx / d * this.bossLen, z2: this.bossZ + dz / d * this.bossLen, r: 2 * (R * 0.7 + 0.4), max: 0.85 });
+        this.go('tip'); break;
+      case 'boing': this.boingCrouch(); break;
+      case 'punch': {
+        this.bossYaw = toP;
+        const sx = this.bossX + dx / d * R * 0.6, sz = this.bossZ + dz / d * R * 0.6;
+        this.mvTele = this.addTele({ kind: 'line', x: sx, z: sz, x2: sx + dx / d * this.gloveLen, z2: sz + dz / d * this.gloveLen, r: 1.9, max: 0.8 });
+        this.go('paim'); break;
+      }
+      case 'decoy': this.go('dduck'); break;
+      case 'torpedo': {
+        const n = this.bossPhase >= 3 ? 5 : 3;
+        for (let k = 0; k < n; k++) {
+          const a = toP + (k - (n - 1) / 2) * 0.36, fx = Math.sin(a), fz = Math.cos(a), sx = this.bossX + fx * R, sz = this.bossZ + fz * R;
+          this.addTele({ kind: 'line', x: sx, z: sz, x2: sx + fx * 20, z2: sz + fz * 20, r: 1.3, max: 0.9 + k * 0.05, fire: () => {
+            for (let j = 0; j < 4; j++) this.later.push({ t: j * 0.2, fn: () => {
+              this.shots.push({ kind: 'duck', x: sx, y: 0.3, z: sz, vx: fx * 12, vz: fz * 12, vy: 0, dmg: 12, life: 1.9, r: 0.45, pierce: 0, hits: [], foe: true, blast: 0, s: 1 });
+              this.audio.play('bonk', 0.25, 1.9);
+            } });
+          } });
+        }
+        this.bossSquash = 0.6; this.go('taim'); break;
+      }
+      case 'shield':
+        this.bossShield = this.bossShieldMax = this.B.hp * 0.06; this.hooks.bossShield?.(1);
+        for (let k = 0; k < 4; k++) { const a = k / 4 * TAU; this.spawn('mini', this.bossX + Math.cos(a) * (R + 2), this.bossZ + Math.sin(a) * (R + 2)); }
+        this.fx.sparkle(this.bossX, 3, this.bossZ, 24, 3, [0xbfe8ff, 0xffffff, 0x7fd6f2]); this.audio.play('bubble', 0.9, 0.6);
+        this.go('shield'); break;
+      case 'hoover': this.mvTele = this.addTele({ kind: 'circle', x: this.bossX, z: this.bossZ, r: R + 3.2, max: 3 }); this.go('hoover'); break;
+      case 'storm':
+        this.hooks.haze?.(0.92);
+        for (let k = 0; k < 8; k++) { const a = rand(0, TAU), r = rand(9, 13); this.spawn(k < 6 ? 'mini' : 'gummy', this.px + Math.cos(a) * r, this.pz + Math.sin(a) * r); }
+        this.audio.play('roll', 0.8, 0.35); this.go('storm'); break;
+    }
+  }
+
+  private boingCrouch(): void { this.jumpTele = this.addTele({ kind: 'circle', x: this.px, z: this.pz, r: this.bossR + 0.8, max: 1.0, follow: true }); this.go('bcrouch'); }
+
+  /** Worn out after a big move: the weak spot shows and every hit does double (B9). */
+  private tired(): void {
+    this.bossWin = 0; this.go('tired'); this.audio.play('roll', 0.5, 0.6);
+    if (this.tips++ < 2) this.hooks.callout?.('WEAK SPOT!', 'HIT IT NOW FOR DOUBLE', '#ffd84a');
+  }
+
+  private dizzy(t: number, say = true): void {
+    this.bossDizzy = t; this.go('dizzy'); this.bossY = 0; this.bossTip = 0; this.gloveK = 0;
+    this.audio.play('bonk', 0.7, 0.5); this.fx.hitStars(this.bossX, this.bossTop * JS + 0.5, this.bossZ, 6, 1.6);
+    if (say) this.hooks.callout?.('DIZZY!', 'BONUS DAMAGE', '#ffd84a');
+  }
+
+  /** A new phase (B7): the boss roars, cracks, grows, the music speeds up and it learns new moves. */
+  private phaseUp(p: number): void {
+    this.bossPhase = p;
+    this.bossHide = false; this.bossY = Math.max(0, this.bossY); this.bossTip = 0; this.gloveK = 0; this.jumpTele = null; this.mvTele = null;
+    this.tele = this.tele.filter(t => t.drop || t.col === AMBER);
+    if (this.bossShield > 0) { this.bossShield = 0; this.hooks.bossShield?.(0); }
+    this.popDecoys(true); this.hooks.haze?.(0);
+    this.go('roar');
+  }
+
+  private popDecoys(minis: boolean): void {
+    for (const k of this.kids) if (k.decoy && !k.dead) this.popKid(k, minis ? 2 : 0);
+  }
+
+  private popKid(k: Kid, minis: number): void {
+    k.dead = true; k.root.removeFromParent();
+    this.fx.pop(k.x, 2, k.z, this.B.blob, 3 * k.s); this.poof(k.x, 1.5, k.z, 1.4 * k.s); this.fx.sparkle(k.x, 2, k.z, 18, 2);
+    this.audio.play('popBig', 0.8, 1.1);
+    for (let i = 0; i < minis; i++) { const a = rand(0, TAU); this.spawn('mini', k.x + Math.cos(a) * 1.5, k.z + Math.sin(a) * 1.5); }
+    if (!k.decoy) for (let i = 0; i < 8; i++) this.crumbs.push({ x: k.x + rand(-1, 1), z: k.z + rand(-1, 1), y: 1, v: 2, t: 0, pull: false, berry: false, vy: rand(3, 6) });
+  }
+
+  private addKid(x: number, z: number, s: number, decoy: boolean, hp: number): Kid {
+    const root = this.boss.root.clone(true);
+    root.visible = true; this.scene.add(root);
+    const k: Kid = { root, jelly: root.children[0], x, z, y: 0, vy: 0, hp, max: hp, r: this.B.r * s, s, t: rand(0, 3), decoy, dead: false };
+    this.kids.push(k); return k;
+  }
+
+  hitKid(k: Kid, n: number): void {
+    if (k.dead) return;
+    if (k.decoy) { this.popKid(k, 3); this.hooks.callout?.('WRONG BOX!', 'FIND THE REAL ONE', '#6aa8ff'); return; }
+    k.hp -= n;
+    if (this.showNumbers) this.hooks.dmg(v3.set(k.x, k.y + 3.4 * k.s + 0.4, k.z), n, false, k);
+    this.fx.hitStars(k.x, k.y + 2 * k.s, k.z, 2, 1);
+    if (k.hp <= 0) this.popKid(k, 0);
+  }
+
+  private hitBoss(n: number, x: number, y: number, z: number, room = false): void {
+    if (!this.bossOn || this.bossHp <= 0 || this.bossHide) return;
+    // the bubble shield soaks up hits until it pops, then he is dizzy
+    if (this.bossShield > 0 && !room) {
+      this.bossShield -= n; this.hooks.bossShield?.(Math.max(0, this.bossShield / this.bossShieldMax));
+      this.fx.sparkle(x, y, z, 2, 0.4, [0xbfe8ff, 0xffffff]);
+      if (this.bossShield <= 0) {
+        this.bossShield = 0; this.hooks.bossShield?.(0);
+        this.fx.sparkle(this.bossX, 3, this.bossZ, 40, 4, [0xbfe8ff, 0xffffff, 0x7fd6f2]); this.poof(this.bossX, 3, this.bossZ, 2.4, 0xe8f8ff);
+        this.audio.play('popBig', 1, 1.4); this.hooks.callout?.('SHIELD POPPED!', 'BONUS DAMAGE', '#7fd6f2'); this.dizzy(3.5, false);
+      }
+      return;
+    }
+    // found the real Mister Springles among the boxes
+    if (this.bossState === 'dshuffle' || this.bossState === 'dwait') { this.popDecoys(true); this.hooks.callout?.('FOUND HIM!', 'BONUS DAMAGE', '#6aa8ff'); this.dizzy(3.2, false); }
+    const mult = room ? 1 : this.bossState === 'tired' ? 2 : this.bossState === 'dizzy' ? 1.5 : 1;
+    const crit = !room && Math.random() < 0.08; if (crit) n *= 2;
+    n *= mult;
+    this.bossHp -= n; this.bossFlash = 1;
+    if (this.showNumbers) this.hooks.dmg(v3.set(x, y + 0.5, z), n, crit || mult > 1, this.boss);
+    this.fx.hitStars(x, y, z, crit || mult > 1 ? 4 : 2, crit || mult > 1 ? 1.5 : 1.1);
+    if (n >= 25 || crit) this.poof(x, y, z, n >= 45 ? 1.1 : 0.75);
+    if (this.bossState === 'tired') {
+      this.bossWin += n;
+      if (this.bossWin >= this.B.hp * 0.045) this.dizzy(3.2);
+    }
+    if (this.bossHp <= 0) { this.bossDown(); return; }
+    const want = this.bossHp < this.B.hp / 3 ? 3 : this.bossHp < this.B.hp * 2 / 3 ? 2 : 1;
+    if (want > this.bossPhase) this.phaseUp(want);
+  }
+
   private updateBoss(dt: number): void {
     this.bossT += dt; this.bossFlash = Math.max(0, this.bossFlash - dt * 5);
-    const dx = this.px - this.bossX, dz = this.pz - this.bossZ, d = Math.hypot(dx, dz) || 1;
-    const enraged = this.bossHp < this.B.hp * 0.5;
-    this.bossYaw += wrap(Math.atan2(dx, dz) - this.bossYaw) * (1 - Math.exp(-dt * 4));
+    const ph = this.bossPhase, R = this.bossR;
+    const dx = this.px - this.bossX, dz = this.pz - this.bossZ, d = Math.hypot(dx, dz) || 1, toP = Math.atan2(dx, dz);
+    const turns = !['aim', 'dash', 'tip', 'rolling', 'untip', 'paim', 'pout', 'phold', 'pback', 'dizzy'].includes(this.bossState);
+    if (turns) this.bossYaw += wrap(toP - this.bossYaw) * (1 - Math.exp(-dt * 4));
     this.bossSquash *= Math.exp(-dt * 5);
-    const go = (s: string) => { this.bossState = s; this.bossT = 0; };
+    const once = (t: number) => this.bossT >= t && this.bossT - dt < t;
+    const sp = 2.4 * (1 + (ph - 1) * 0.18);
+    const fx = Math.sin(this.bossYaw), fz = Math.cos(this.bossYaw);
+    for (let i = this.later.length - 1; i >= 0; i--) { const L = this.later[i]; L.t -= dt; if (L.t <= 0) { this.later.splice(i, 1); L.fn(); } }
+    this.bossLance += ((this.bossState === 'aim' || this.bossState === 'dash' ? 1 : 0) - this.bossLance) * (1 - Math.exp(-dt * 9));
     switch (this.bossState) {
       case 'drop':
         this.bossVy -= 30 * dt; this.bossY += this.bossVy * dt;
-        if (this.bossY <= 0) { this.bossY = 0; this.land(); go('chase'); }
+        if (this.bossY <= 0) { this.bossY = 0; this.land(); this.go('chase'); }
         break;
       case 'chase': {
-        const sp = enraged ? 3.2 : 2.4;
         this.bossX += dx / d * sp * dt; this.bossZ += dz / d * sp * dt;
         this.bossY = Math.abs(Math.sin(this.bossT * 4)) * 0.3;
-        if (d < this.B.r + 0.5) this.hurt(18);
-        if (this.bossT > (enraged ? 2.2 : 3)) {
-          const B = this.B, r = Math.random() * (B.jump + B.spit + B.call);
-          go(r < B.jump ? 'crouch' : r < B.jump + B.spit ? 'spit' : 'call');
+        if (d < R + 0.5) this.hurt(18);
+        if (this.bossT > [3, 2.4, 1.9][ph - 1] && this.introT <= 0) this.pickMove();
+        break;
+      }
+      case 'roar': {
+        this.bossY = Math.max(0, this.bossY - dt * 10);
+        this.bossSquash = this.bossT < 1.2 ? Math.sin(this.bossT * 22) * 0.6 : 0;
+        if (Math.random() < dt * 14) this.fx.puff(this.bossX + rand(-1, 1), this.bossTop * JS * this.bossGrow() + rand(0, 0.5), this.bossZ + rand(-1, 1), rand(0.4, 0.7), ph >= 3 ? 0xffd0d0 : 0xffffff, 0.7, 2);
+        if (once(0.2)) {
+          this.hooks.callout?.(ph >= 3 ? 'FINAL PHASE!' : 'PHASE 2!', ph >= 3 ? 'HE IS FURIOUS' : 'HE IS CROSS NOW', '#ff5a7a');
+          this.audio.play('boss', 0.9, ph >= 3 ? 0.65 : 0.8); this.hooks.shake(); this.hooks.shake(); this.input.rumble(0.9, 0.7, 400);
+          this.fx.pop(this.bossX, 3, this.bossZ, this.B.blob, 2.5); this.fx.sprinkle(this.bossX, 3, this.bossZ, 24, 2);
+          this.fx.ring(this.bossX, this.bossZ, R, R + 6, 0xff5a7a, 0.6);
+          this.cracks.forEach((c, i) => { c.visible = i < (ph >= 3 ? 6 : 3); });
+          if (ph >= 3) for (const m of this.pupils) m.emissive.setRGB(0.6, 0.02, 0.06);
+          this.audio.musicRate(ph >= 3 ? 1.16 : 1.08);
+        }
+        if (this.bossT > 1.5) {
+          if (this.area === 'meadow' && ph === 2) {
+            // Sir Wobblesworth wobbles so hard two little jelly knights split off him
+            for (const s of [-1, 1]) { const k = this.addKid(this.bossX + Math.cos(this.bossYaw) * s * (R + 1.5), this.bossZ - Math.sin(this.bossYaw) * s * (R + 1.5), 0.45, false, this.B.hp * 0.05); k.vy = 8; }
+            this.hooks.callout?.('HE SPLIT IN THREE!', 'POP THE LITTLE ONES', '#ff5a7a');
+          }
+          if (this.area === 'cellar' && ph === 3) {
+            // King Dustbunny bursts into a crowd of bunnies (and pulls himself together again)
+            for (let k = 0; k < 10; k++) { const a = k / 10 * TAU; this.spawn('mini', this.bossX + Math.cos(a) * (R + 1.5), this.bossZ + Math.sin(a) * (R + 1.5)); }
+            for (let i = 0; i < 12; i++) this.fx.puff(this.bossX + rand(-4, 4), rand(0.5, 3), this.bossZ + rand(-4, 4), rand(0.8, 1.6), 0x9a94a6, 1, 1.4);
+          }
+          this.go('chase');
         }
         break;
       }
       case 'crouch':
         this.bossSquash = Math.min(1, this.bossT / 0.7) * -2.2;
-        this.bossTx = this.px; this.bossTz = this.pz;
-        if (this.bossT > 0.75) { go('jump'); this.bossMove = 0; this.audio.play('roll', 0.8, 0.5); }
+        if (this.bossT > 0.75) {
+          const T = this.jumpTele; if (T) { T.follow = false; this.bossTx = T.x; this.bossTz = T.z; } else { this.bossTx = this.px; this.bossTz = this.pz; }
+          this.jx = this.bossX; this.jz = this.bossZ; this.go('jump'); this.audio.play('roll', 0.8, 0.5);
+        }
         break;
       case 'jump': {
         const T = 0.95, k = Math.min(1, this.bossT / T);
-        if (this.bossT < dt * 1.5) { this.bossTx = this.px; this.bossTz = this.pz; this.jx = this.bossX; this.jz = this.bossZ; }
         this.bossX = this.jx + (this.bossTx - this.jx) * k; this.bossZ = this.jz + (this.bossTz - this.jz) * k;
         this.bossY = Math.sin(k * Math.PI) * 7;
-        if (k >= 1) { this.bossY = 0; this.land(); go(enraged && Math.random() < 0.5 ? 'crouch' : 'chase'); }
+        if (k >= 1) { this.bossY = 0; this.land(); this.jumpTele = null; if (ph >= 2 && this.bossN++ < ph - 2 + (Math.random() < 0.5 ? 1 : 0)) this.startMove('jump'); else this.go('chase'); }
         break;
       }
       case 'spit': {
         this.bossY = 0;
-        const shots = enraged ? 3 : 2;
-        const every = 0.55;
-        const i = Math.floor(this.bossT / every);
+        const shots = ph >= 2 ? 3 : 2, every = 0.55, i = Math.floor(this.bossT / every);
         if (this.bossT % every < dt && i < shots) {
-          const n = enraged ? 14 : 10;
+          const n = ph >= 3 ? 16 : ph >= 2 ? 14 : 10;
           for (let k = 0; k < n; k++) {
             const a = k / n * TAU + i * 0.3;
-            this.shots.push({ kind: 'blob', x: this.bossX + Math.sin(a) * 2, y: 3, z: this.bossZ + Math.cos(a) * 2, vx: Math.sin(a) * 7, vz: Math.cos(a) * 7, vy: 5, dmg: 10, life: 3, r: 0.4, pierce: 0, hits: [], foe: true, blast: 0, s: 0.38 });
+            this.shots.push({ kind: 'blob', x: this.bossX + Math.sin(a) * R * 0.8, y: 4.5, z: this.bossZ + Math.cos(a) * R * 0.8, vx: Math.sin(a) * 7, vz: Math.cos(a) * 7, vy: 5, dmg: 10, life: 3, r: 0.4, pierce: 0, hits: [], foe: true, blast: 0, s: 0.38 });
           }
           this.bossSquash = 0.8; this.audio.play('spit', 0.8, 0.6); this.bossFx(this.bossX, this.bossZ, false);
         }
-        if (this.bossT > shots * every + 0.6) go('chase');
+        if (this.bossT > shots * every + 0.6) this.go('chase');
         break;
       }
       case 'call':
         this.bossSquash = Math.sin(this.bossT * 12) * 0.6;
-        if (this.bossT > 0.6 && this.bossT - dt <= 0.6) {
-          const n = enraged ? 8 : 6;
-          for (let k = 0; k < n; k++) { const a = k / n * TAU; this.spawn('mini', this.bossX + Math.cos(a) * 3.2, this.bossZ + Math.sin(a) * 3.2); }
-          if (enraged) this.spawn('buzz'); this.spawn('gummy');
+        if (once(0.6)) {
+          const n = ph >= 2 ? 8 : 6;
+          for (let k = 0; k < n; k++) { const a = k / n * TAU; this.spawn('mini', this.bossX + Math.cos(a) * (R + 1), this.bossZ + Math.sin(a) * (R + 1)); }
+          if (ph >= 2) this.spawn('buzz'); this.spawn('gummy');
           this.audio.play('boss', 0.5, 1.3);
         }
-        if (this.bossT > 1.2) go('chase');
+        if (this.bossT > 1.2) this.go('chase');
+        break;
+      // ---- Sir Wobblesworth: the lance charge (B1)
+      case 'aim': {
+        if (this.bossT < 0.5) {
+          this.bossYaw += wrap(toP - this.bossYaw) * (1 - Math.exp(-dt * 10));
+          const T = this.mvTele; if (T) { T.x = this.bossX; T.z = this.bossZ; T.x2 = this.bossX + fx * this.bossLen; T.z2 = this.bossZ + fz * this.bossLen; }
+        }
+        this.bossSquash = -Math.min(1, this.bossT / 0.8) * 1.4;
+        if (Math.random() < dt * 10) this.fx.puff(this.bossX - fx * R + rand(-1, 1), 0.3, this.bossZ - fz * R + rand(-1, 1), 0.5, this.dustColour(), 0.4, 0.5);
+        if (this.bossT > 0.9) { this.bossDx = fx; this.bossDz = fz; this.go('dash'); this.audio.play('roll', 1, 0.7); this.mvTele = null; }
+        break;
+      }
+      case 'dash': {
+        const v = 24 + ph * 2;
+        this.bossX += this.bossDx * v * dt; this.bossZ += this.bossDz * v * dt;
+        this.bossY = Math.abs(Math.sin(this.bossT * 14)) * 0.3;
+        if (Math.random() < dt * 30) this.fx.puff(this.bossX - this.bossDx * R + rand(-1.2, 1.2), 0.3, this.bossZ - this.bossDz * R + rand(-1.2, 1.2), rand(0.4, 0.8), this.dustColour(), 0.5, 0.6);
+        if (d < R + 0.5) this.hurt(24);
+        if (this.bossT * v >= this.bossLen || Math.hypot(this.bossX, this.bossZ) > ARENA_R - 2.6) {
+          for (let i = 0; i < 8; i++) this.fx.puff(this.bossX + this.bossDx * R + rand(-1.5, 1.5), 0.4, this.bossZ + this.bossDz * R + rand(-1.5, 1.5), rand(0.6, 1), this.dustColour(), 0.6, 0.8);
+          this.audio.play('slam', 0.6, 1.2); this.hooks.shake();
+          if (ph >= 3 && this.bossN++ < 1) this.startMove('charge'); else this.tired();
+        }
+        break;
+      }
+      // ---- Gnorman: flowerpots and the burrow (B2)
+      case 'pots':
+        this.bossSquash = Math.sin(this.bossT * 9) * 0.4;
+        if (once(0.3)) {
+          const n = [3, 5, 7][ph - 1];
+          for (let i = 0; i < n; i++) {
+            const a = rand(0, TAU), r = i === 0 ? 0 : rand(2.5, 6.5);
+            this.dropTele('pot', this.px + Math.cos(a) * r, this.pz + Math.sin(a) * r, 1.6, 1.05 + i * 0.12, true, 14, false);
+          }
+          this.audio.play('spit', 0.6, 0.5);
+        }
+        if (this.bossT > 1.5) this.go('chase');
+        break;
+      case 'dig':
+        this.bossY -= 13 * dt;
+        if (Math.random() < dt * 30) this.fx.puff(this.bossX + rand(-R, R), 0.4, this.bossZ + rand(-R, R), rand(0.5, 0.9), 0x7a5232, 0.6, 0.8);
+        if (this.bossY < -1.5) this.bossHide = true;
+        if (this.bossT > 0.65) { this.go('tunnel'); this.fx.sprinkle(this.bossX, 0.5, this.bossZ, 12, 1.6); }
+        break;
+      case 'tunnel': {
+        const v = 6 + ph * 0.8;
+        if (d > 0.3) { this.bossX += dx / d * v * dt; this.bossZ += dz / d * v * dt; }
+        if (Math.random() < dt * 22) this.fx.puff(this.bossX + rand(-1.4, 1.4), 0.3, this.bossZ + rand(-1.4, 1.4), rand(0.35, 0.7), 0x7a5232, 0.6, 0.5);
+        if (this.bossT % 0.45 < dt) this.audio.play('roll', 0.35, 0.4);
+        if (this.bossT > 2 + ph * 0.35) {
+          const x = this.bossX, z = this.bossZ;
+          this.addTele({ kind: 'circle', x, z, r: R + 0.8, max: 0.75, fire: () => {
+            this.bossHide = false; this.bossY = 0; this.bossVy = 15; this.go('popup');
+            for (let i = 0; i < 10; i++) this.fx.puff(x + rand(-R, R), 0.5, z + rand(-R, R), rand(0.6, 1.1), 0x7a5232, 0.7, 1.2);
+            this.fx.sprinkle(x, 1, z, 24, 2); this.audio.play('boom', 0.6, 0.7); this.hooks.shake();
+            if (Math.hypot(this.px - x, this.pz - z) < R + 1.1) this.hurt(22);
+          } });
+          this.go('under');
+        }
+        break;
+      }
+      case 'under': if (Math.random() < dt * 30) this.fx.puff(this.bossX + rand(-R, R), 0.3, this.bossZ + rand(-R, R), rand(0.3, 0.6), 0x7a5232, 0.4, 0.6); break;
+      case 'popup':
+        this.bossVy -= 34 * dt; this.bossY += this.bossVy * dt;
+        if (this.bossY <= 0 && this.bossVy < 0) { this.bossY = 0; this.land(); this.tired(); }
+        break;
+      // ---- Baron Von Bundt: rolls like a wheel, rains cherries (B3)
+      case 'tip': {
+        this.bossTip = Math.max(this.bossTip, Math.min(1, this.bossT / 0.6));
+        if (this.bossT < 0.45) {
+          this.bossYaw += wrap(toP - this.bossYaw) * (1 - Math.exp(-dt * 10));
+          const T = this.mvTele; if (T) { T.x = this.bossX; T.z = this.bossZ; T.x2 = this.bossX + fx * this.bossLen; T.z2 = this.bossZ + fz * this.bossLen; }
+        }
+        if (this.bossT > 0.85) { this.bossDx = fx; this.bossDz = fz; this.bossRun = 0; this.mvTele = null; this.go('rolling'); this.audio.play('roll', 1, 0.6); }
+        break;
+      }
+      case 'rolling': {
+        const v = 17 + ph * 1.5, step = v * dt;
+        this.bossX += this.bossDx * step; this.bossZ += this.bossDz * step; this.bossRun += step;
+        this.bossSpin += step / Math.max(0.5, this.bossW * JS * this.bossGrow());
+        if (Math.floor(this.bossRun / 1.1) !== Math.floor((this.bossRun - step) / 1.1)) this.puddles.push({ x: this.bossX - this.bossDx * 0.8, z: this.bossZ - this.bossDz * 0.8, r: rand(1.1, 1.5), t: 0 });
+        if (d < R * 0.7 + 0.5) this.hurt(20);
+        if (this.bossRun >= this.bossLen || Math.hypot(this.bossX, this.bossZ) > ARENA_R - 2.6) {
+          this.audio.play('slam', 0.6, 1.1); this.hooks.shake();
+          if (ph >= 3 && this.bossN++ < 1) this.startMove('roll'); else this.go('untip');
+        }
+        break;
+      }
+      case 'untip': {
+        this.bossTip = Math.max(0, 1 - this.bossT / 0.5);
+        const want = Math.round(this.bossSpin / TAU) * TAU; this.bossSpin += (want - this.bossSpin) * Math.min(1, dt * 10);
+        if (this.bossT > 0.55) { this.bossTip = 0; this.bossSpin = 0; this.land(); this.tired(); }
+        break;
+      }
+      case 'cherries':
+        this.bossSquash = Math.sin(this.bossT * 16) * 0.5;
+        if (once(0.35)) {
+          const n = [8, 11, 14][ph - 1];
+          for (let i = 0; i < n; i++) { const a = rand(0, TAU), r = i === 0 ? 0 : rand(1.5, 7.5); this.dropTele('cherry', this.px + Math.cos(a) * r, this.pz + Math.sin(a) * r, 1.25, 0.95 + i * 0.09, false, 12, false); }
+        }
+        if (this.bossT > 1.7) this.go('chase');
+        break;
+      // ---- Mister Springles: boings, the spring glove, the decoy boxes (B4)
+      case 'bcrouch':
+        this.bossSquash = Math.min(1, this.bossT / 0.4) * -2.4;
+        if (this.bossT > 0.45) {
+          const T = this.jumpTele; if (T) { T.follow = false; this.bossTx = T.x; this.bossTz = T.z; }
+          this.jx = this.bossX; this.jz = this.bossZ; this.go('bhop'); this.audio.play('roll', 0.6, 1.3);
+        }
+        break;
+      case 'bhop': {
+        const k = Math.min(1, this.bossT / 0.55);
+        this.bossX = this.jx + (this.bossTx - this.jx) * k; this.bossZ = this.jz + (this.bossTz - this.jz) * k;
+        this.bossY = Math.sin(k * Math.PI) * 5;
+        if (k >= 1) {
+          this.bossY = 0; this.jumpTele = null; this.bossN++;
+          if (this.bossN >= (ph >= 3 ? 4 : 3)) { this.land(); this.tired(); }
+          else {
+            this.bossSquash = -2.5; this.bossFx(this.bossX, this.bossZ, false); this.audio.play('slam', 0.5, 1.3); this.hooks.shake();
+            if (Math.hypot(this.px - this.bossX, this.pz - this.bossZ) < R + 1) this.hurt(14);
+            this.boingCrouch();
+          }
+        }
+        break;
+      }
+      case 'paim': {
+        if (this.bossT < 0.45) {
+          this.bossYaw += wrap(toP - this.bossYaw) * (1 - Math.exp(-dt * 10));
+          const T = this.mvTele, sx = this.bossX + fx * R * 0.6, sz = this.bossZ + fz * R * 0.6;
+          if (T) { T.x = sx; T.z = sz; T.x2 = sx + fx * this.gloveLen; T.z2 = sz + fz * this.gloveLen; }
+        }
+        this.bossSquash = -Math.min(1, this.bossT / 0.7) * 1.2;
+        if (this.bossT > 0.8) { this.mvTele = null; this.gloveHit = false; this.go('pout'); this.audio.play('roll', 0.9, 1.7); }
+        break;
+      }
+      case 'pout': case 'phold': case 'pback': {
+        if (this.bossState === 'pout') { this.gloveK = Math.min(1, this.bossT / 0.13); if (this.bossT > 0.13) this.go('phold'); }
+        else if (this.bossState === 'phold') { if (once(0)) { this.audio.play('bonk', 0.8, 0.8); this.hooks.shake(); } if (this.bossT > 0.3) this.go('pback'); }
+        else { this.gloveK = Math.max(0, 1 - this.bossT / 0.35); if (this.bossT > 0.35) { this.gloveK = 0; if (ph >= 2 && this.bossN++ < 1) this.startMove('punch'); else this.go('chase'); } }
+        if (!this.gloveHit && this.gloveK > 0) {
+          const sx = this.bossX + fx * R * 0.6, sz = this.bossZ + fz * R * 0.6;
+          if (segD(this.px, this.pz, sx, sz, sx + fx * this.gloveLen * this.gloveK, sz + fz * this.gloveLen * this.gloveK) < 1.3) { this.hurt(20); this.gloveHit = true; }
+        }
+        break;
+      }
+      case 'dduck':
+        this.bossSquash = -Math.min(1, this.bossT / 0.4) * 3;
+        if (once(0.45)) {
+          const l = Math.hypot(this.bossX, this.bossZ), lim = ARENA_R - 7.5;
+          const cx = l > lim ? this.bossX * lim / l : this.bossX, cz = l > lim ? this.bossZ * lim / l : this.bossZ;
+          this.decoyC = { x: cx, z: cz, a: rand(0, TAU), real: Math.floor(Math.random() * 3) };
+          for (let i = 0; i < 2; i++) this.addKid(cx, cz, 1, true, 1);
+          this.fx.sparkle(cx, 2, cz, 30, 3); this.fx.sprinkle(cx, 2, cz, 30, 2); this.poof(cx, 1, cz, 2.5); this.audio.play('popBig', 0.7, 1.4);
+          this.hooks.callout?.('WHICH ONE?', 'FIND THE REAL MISTER SPRINGLES', '#6aa8ff');
+          this.go('dshuffle');
+        }
+        break;
+      case 'dshuffle': case 'dwait': {
+        const t = this.bossState === 'dshuffle' ? this.bossT : 2.4, C = this.decoyC;
+        const ang = C.a + t * 2.6 + Math.sin(t * 4) * 0.7;
+        const hop = Math.abs(Math.sin(this.bossT * (this.bossState === 'dshuffle' ? 7 : 3))) * (this.bossState === 'dshuffle' ? 0.8 : 0.35);
+        const decoys = this.kids.filter(k => k.decoy);
+        let j = 0;
+        for (let i = 0; i < 3; i++) {
+          const x = C.x + Math.cos(ang + i / 3 * TAU) * 5, z = C.z + Math.sin(ang + i / 3 * TAU) * 5;
+          if (i === C.real) { this.bossX = x; this.bossZ = z; this.bossY = hop; }
+          else { const k = decoys[j++]; if (k && !k.dead) { k.x = x; k.z = z; k.y = hop; } }
+        }
+        if (this.bossState === 'dshuffle' && this.bossT > 2.4) this.go('dwait');
+        if (this.bossState === 'dwait' && this.bossT > 6) { this.popDecoys(true); this.go('chase'); }
+        break;
+      }
+      // ---- Admiral Quackers: waves to roll over, duckling torpedoes, the bubble shield (B5)
+      case 'wave': {
+        const n = ph >= 2 ? 3 : 2, i = Math.floor(this.bossT);
+        if (this.bossT % 1 < dt && i < n) {
+          const x = this.bossX, z = this.bossZ;
+          this.addTele({ kind: 'circle', x, z, r: R + 1.4, max: 0.6, fire: () => {
+            this.waves.push({ x, z, r: R }); this.bossSquash = -2.5; this.bossFx(x, z, true); this.audio.play('slam', 0.7, 0.8); this.audio.play('bubble', 0.6, 0.5); this.hooks.shake();
+          } });
+        }
+        this.bossY = Math.max(0, Math.sin((this.bossT % 1) / 0.6 * Math.PI)) * 1.6 * (this.bossT % 1 < 0.6 ? 1 : 0);
+        if (this.bossT > n + 0.6) this.tired();
+        break;
+      }
+      case 'taim': if (this.bossT > 2.1) this.go('chase'); break;
+      case 'shield':
+        this.bossY = 0.3 + Math.sin(this.bossT * 3) * 0.25;
+        if (this.bossT > 7 && this.bossShield > 0) { this.bossShield = 0; this.hooks.bossShield?.(0); this.fx.sparkle(this.bossX, 3, this.bossZ, 20, 3, [0xbfe8ff, 0xffffff]); this.go('chase'); }
+        else if (this.bossShield <= 0 && this.bossT > 0.1) this.go('chase');
+        break;
+      // ---- King Dustbunny: the hoover pull and the dust storm (B6)
+      case 'hoover': {
+        const pull = 3.2 + ph * 0.6;
+        if (d > 0.5) { this.px -= dx / d * pull * dt; this.pz -= dz / d * pull * dt; }
+        this.bossSquash = Math.sin(this.bossT * 18) * 0.35;
+        // dust streaming into his mouth, closer and closer each frame
+        for (let i = 0; i < 3; i++) { const a = rand(0, TAU), r = rand(R + 0.5, R + 9); this.fx.puff(this.bossX + Math.cos(a) * r, rand(0.3, 2.5), this.bossZ + Math.sin(a) * r, rand(0.15, 0.3), 0xb8aec8, 0.25, 0); }
+        if (this.bossT % 0.5 < dt) this.audio.play('roll', 0.5, 0.35);
+        if (d < R + 0.6) this.hurt(18);
+        if (this.bossT > 3) { this.mvTele = null; this.tired(); }
+        break;
+      }
+      case 'storm':
+        this.bossX += dx / d * sp * 0.7 * dt; this.bossZ += dz / d * sp * 0.7 * dt;
+        if (Math.random() < dt * 12) this.fx.puff(this.px + rand(-8, 8), rand(0.5, 3), this.pz + rand(-8, 8), rand(0.8, 1.6), 0x9a94a6, 1.2, 0.4);
+        if (d < R + 0.5) this.hurt(18);
+        if (this.bossT > 5.5) { this.hooks.haze?.(0); this.go('chase'); }
+        break;
+      // ---- worn out, then dizzy (B9)
+      case 'tired':
+        this.bossY = 0; this.bossSquash = Math.sin(this.bossT * 7) * 0.5;
+        if (Math.random() < dt * 4) this.fx.puff(this.bossX + rand(-1, 1), this.bossTop * JS * this.bossGrow() * 0.8, this.bossZ + rand(-1, 1), 0.3, 0xffffff, 0.6, 1);
+        if (this.bossT > 2.6) this.go('chase');
+        break;
+      case 'dizzy':
+        this.bossY = 0; this.bossSquash = Math.sin(this.bossT * 5) * 0.3;
+        if (this.bossT > this.bossDizzy) this.go('chase');
         break;
       case 'down':
         this.bossSquash = -Math.min(3, this.bossT * 2);
         break;
     }
+    if (ph >= 3 && !this.bossHide && Math.random() < dt * 3) this.fx.puff(this.bossX + rand(-1, 1), this.bossY + this.bossTop * JS * this.bossGrow() + 0.2, this.bossZ + rand(-1, 1), rand(0.3, 0.5), 0xffffff, 0.8, 1.6);
     // the shock ring rolling out from a landing: roll through it or be well away
     if (this.shockR >= 0) {
       this.shockR += dt * 11;
@@ -961,11 +1542,83 @@ export class Game {
       (this.ringGeoBossShock.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - this.shockR / 13);
       if (this.shockR > 13) { this.shockR = -1; this.ringGeoBossShock.visible = false; }
     }
-    this.bossRing.visible = this.bossState === 'crouch' || this.bossState === 'jump';
-    if (this.bossRing.visible) { this.bossRing.position.set(this.bossTx, 0.07, this.bossTz); this.bossRing.scale.setScalar(this.B.r + 1.2); }
+    this.updateTele(dt);
+    this.updateFightBits(dt);
+    if (this.bossState !== 'down') this.updateHazards(dt);
     this.hooks.bossBar(true, Math.max(0, this.bossHp / this.B.hp), this.B.name);
-    // the critters' crumbs from the boss phase still give levels; keep the boss inside
+    // keep the boss inside
     const l = Math.hypot(this.bossX, this.bossZ); if (l > ARENA_R - 2) { this.bossX *= (ARENA_R - 2) / l; this.bossZ *= (ARENA_R - 2) / l; }
+  }
+
+  private updateTele(dt: number): void {
+    for (let i = this.tele.length - 1; i >= 0; i--) {
+      const T = this.tele[i];
+      if (T.follow) { T.x = this.px; T.z = this.pz; }
+      T.t += dt;
+      if (T.t >= T.max) { this.tele.splice(i, 1); T.fire?.(); }
+    }
+  }
+
+  /** Water rings, icing puddles, the room hazards' zones and the little jelly knights. */
+  private updateFightBits(dt: number): void {
+    for (let i = this.waves.length - 1; i >= 0; i--) {
+      const w = this.waves[i]; w.r += 7.5 * dt;
+      if (Math.abs(Math.hypot(this.px - w.x, this.pz - w.z) - w.r) < 0.6) this.hurt(16);
+      if (Math.random() < dt * 20) { const a = rand(0, TAU); this.fx.puff(w.x + Math.cos(a) * w.r, 0.9, w.z + Math.sin(a) * w.r, 0.25, 0xffffff, 0.3, 0.4); }
+      if (w.r > ARENA_R + 4) this.waves.splice(i, 1);
+    }
+    for (let i = this.zones.length - 1; i >= 0; i--) {
+      const Z = this.zones[i]; Z.t += dt; Z.tick -= dt;
+      const tick = Z.tick <= 0; if (tick) Z.tick = 0.35;
+      const pd = Math.hypot(this.px - Z.x, this.pz - Z.z), bd = Math.hypot(this.bossX - Z.x, this.bossZ - Z.z);
+      if (Z.kind === 'hob') {
+        for (let k = 0; k < 2; k++) { const a = rand(0, TAU), r = Math.sqrt(Math.random()) * Z.r; this.fx.puff(Z.x + Math.cos(a) * r, 0.3, Z.z + Math.sin(a) * r, rand(0.2, 0.4), Math.random() < 0.5 ? 0xff7a2a : 0xffc83d, 0.35, 2.2); }
+        if (tick && pd < Z.r) this.hurt(10);
+        if (!Z.bossHit && bd < Z.r + this.bossR * 0.5) { Z.bossHit = true; this.roomHit(); }
+      } else if (Z.kind === 'drain') {
+        if (pd < Z.r * 1.5 && pd > 0.4) { const k = 3.2 * dt; this.px -= (this.px - Z.x) / pd * k; this.pz -= (this.pz - Z.z) / pd * k; }
+        if (tick && pd < 1.3) this.hurt(8);
+        if (Math.random() < dt * 14) { const a = Z.t * 5 + rand(0, TAU), r = rand(0.4, Z.r); this.fx.puff(Z.x + Math.cos(a) * r, 0.15, Z.z + Math.sin(a) * r, rand(0.1, 0.2), 0xe8f8ff, 0.4, 0.2); }
+        if (!Z.bossHit && bd < Z.r + this.bossR * 0.4) { Z.bossHit = true; this.roomHit(); }
+      } else {
+        for (let k = 0; k < 3; k++) { const f = Math.random(); this.fx.puff(Z.x + (Z.x2 - Z.x) * f + rand(-0.4, 0.4), rand(0.3, 1.5), Z.z + (Z.z2 - Z.z) * f + rand(-0.4, 0.4), rand(0.35, 0.6), 0xf0f0f4, 0.5, 2.5); }
+        if (tick && segD(this.px, this.pz, Z.x, Z.z, Z.x2, Z.z2) < Z.r / 2 + 0.3) this.hurt(12);
+        if (!Z.bossHit && segD(this.bossX, this.bossZ, Z.x, Z.z, Z.x2, Z.z2) < Z.r / 2 + this.bossR * 0.6) { Z.bossHit = true; this.roomHit(); }
+      }
+      if (Z.t >= Z.max) this.zones.splice(i, 1);
+    }
+    for (const k of this.kids) {
+      if (k.dead) continue;
+      k.t += dt;
+      if (k.decoy) continue;
+      // a little jelly knight hops after Biscuit
+      const kx = this.px - k.x, kz = this.pz - k.z, kd = Math.hypot(kx, kz) || 1;
+      k.x += kx / kd * 3.3 * dt; k.z += kz / kd * 3.3 * dt;
+      k.vy -= 30 * dt; k.y += k.vy * dt; if (k.y <= 0) { k.y = 0; k.vy = 7; }
+      if (kd < k.r + 0.4) this.hurt(12);
+    }
+    this.kids = this.kids.filter(k => !k.dead);
+  }
+
+  /** B10: every few seconds the room itself joins in; amber markings, and they hurt the boss too. */
+  private updateHazards(dt: number): void {
+    if (this.introT > 0 || this.bossState === 'drop' || this.bossState === 'roar' || this.endT >= 0) return;
+    this.hazardT -= dt; if (this.hazardT > 0) return;
+    this.hazardT = rand(7, 10) - this.bossPhase;
+    const under = !this.bossHide && Math.random() < 0.5;
+    const x = under ? this.bossX : this.px, z = under ? this.bossZ : this.pz;
+    switch (this.area) {
+      case 'meadow': this.dropTele('apple', x, z, 2.2, 1.5, false, 16, true, 1.4); break;
+      case 'doorstep': this.dropTele('pot', x, z, 2.2, 1.5, false, 16, true, 1.6); break;
+      case 'toys': for (let i = 0; i < 3; i++) { const a = rand(0, TAU), r = i ? rand(1.5, 3.5) : 0; this.dropTele('block', x + Math.cos(a) * r, z + Math.sin(a) * r, 1.5, 1.3 + i * 0.15, false, 14, true, 1.4); } break;
+      case 'kitchen': this.addTele({ kind: 'circle', x, z, r: 2.6, max: 1.5, col: AMBER, fire: () => { this.zones.push({ kind: 'hob', x, z, r: 2.6, x2: x, z2: z, t: 0, max: 2.4, tick: 0, bossHit: false }); this.audio.play('boom', 0.3, 1.6); } }); break;
+      case 'bath': this.addTele({ kind: 'circle', x, z, r: 3.2, max: 1.1, col: AMBER, fire: () => { this.zones.push({ kind: 'drain', x, z, r: 3.2, x2: x, z2: z, t: 0, max: 3.2, tick: 0, bossHit: false }); this.audio.play('bubble', 0.8, 0.4); } }); break;
+      case 'cellar': {
+        const a = rand(0, TAU), ax = Math.sin(a) * 9, az = Math.cos(a) * 9;
+        this.addTele({ kind: 'line', x: x - ax, z: z - az, x2: x + ax, z2: z + az, r: 1.9, max: 1.3, col: AMBER, fire: () => { this.zones.push({ kind: 'vent', x: x - ax, z: z - az, r: 1.9, x2: x + ax, z2: z + az, t: 0, max: 1.4, tick: 0, bossHit: false }); this.audio.play('spit', 0.7, 0.4); } });
+        break;
+      }
+    }
   }
   private shockX = 0; private shockZ = 0; private jx = 0; private jz = 0;
 
@@ -977,23 +1630,29 @@ export class Game {
       case 'doorstep': for (let i = 0; i < 10 * n; i++) this.fx.puff(x + rand(-3, 3), 0.4, z + rand(-3, 3), rand(0.4, 0.8), 0x8a6a48, 0.7, 0.8); this.fx.sprinkle(x, 1, z, Math.round(14 * n), 1.4); break;
       case 'kitchen': for (let i = 0; i < 8 * n; i++) this.fx.puff(x + rand(-3, 3), 0.5, z + rand(-3, 3), rand(0.6, 1.1), 0xfffaf0, 0.9, 1.4); this.fx.sprinkle(x, 1.5, z, Math.round(30 * n), 1.6); break;
       case 'toys': this.fx.sparkle(x, 2, z, Math.round(24 * n), 3); this.fx.sprinkle(x, 2, z, Math.round(26 * n), 1.8); break;
-      case 'bath': this.fx.ring(x, z, 1, this.B.r + 4, 0x7fd6f2, 0.6); this.fx.sparkle(x, 1, z, Math.round(26 * n), 3, [0xbfe8ff, 0xffffff, 0x7fd6f2]); for (let i = 0; i < 6 * n; i++) this.fx.puff(x + rand(-3, 3), 0.4, z + rand(-3, 3), rand(0.5, 0.9), 0xe8f8ff, 0.5, 1); break;
+      case 'bath': this.fx.ring(x, z, 1, this.bossR + 4, 0x7fd6f2, 0.6); this.fx.sparkle(x, 1, z, Math.round(26 * n), 3, [0xbfe8ff, 0xffffff, 0x7fd6f2]); for (let i = 0; i < 6 * n; i++) this.fx.puff(x + rand(-3, 3), 0.4, z + rand(-3, 3), rand(0.5, 0.9), 0xe8f8ff, 0.5, 1); break;
       case 'cellar': for (let i = 0; i < 14 * n; i++) this.fx.puff(x + rand(-4, 4), 0.6, z + rand(-4, 4), rand(0.8, 1.5), 0x8a8494, 1.2, 1.6); break;
     }
   }
 
   private land(): void {
+    const R = this.bossR;
     this.bossSquash = -3;
     this.bossFx(this.bossX, this.bossZ, true);
-    this.fx.ring(this.bossX, this.bossZ, 1, this.B.r + 2, 0xffffff, 0.4);
-    for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; this.fx.puff(this.bossX + Math.cos(a) * this.B.r, 0.4, this.bossZ + Math.sin(a) * this.B.r, 0.9, 0xf0e6d0, 0.5, 0.5); }
+    this.fx.ring(this.bossX, this.bossZ, 1, R + 2, 0xffffff, 0.4);
+    for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; this.fx.puff(this.bossX + Math.cos(a) * R, 0.4, this.bossZ + Math.sin(a) * R, 0.9, 0xf0e6d0, 0.5, 0.5); }
     this.audio.play('slam', 0.9); this.input.rumble(1, 0.8, 260); this.hooks.shake(); this.hooks.shake();
-    if (Math.hypot(this.px - this.bossX, this.pz - this.bossZ) < this.B.r + 1.2) this.hurt(20);
-    this.shockR = this.B.r; this.shockX = this.bossX; this.shockZ = this.bossZ;
+    if (Math.hypot(this.px - this.bossX, this.pz - this.bossZ) < R + 1.2) this.hurt(20);
+    this.shockR = R; this.shockX = this.bossX; this.shockZ = this.bossZ;
   }
 
   private bossDown(): void {
     this.bossHp = 0; this.bossState = 'down'; this.bossT = 0; this.hitStop = 0.22;
+    this.bossHide = false; this.bossTip = 0; this.gloveK = 0; this.bossShield = 0;
+    this.tele = []; this.zones = []; this.waves = []; this.later = [];
+    for (const k of this.kids) if (!k.dead) this.popKid(k, 0);
+    this.kids = [];
+    this.hooks.haze?.(0); this.hooks.bossShield?.(0); this.audio.musicRate(1);
     this.hooks.bossBar(false, 0);
     this.slowMo = 0.25; this.slowT = 1.6;
     for (let i = 0; i < 4; i++) setTimeout(() => { this.fx.pop(this.bossX + rand(-2, 2), 1 + rand(0, 3), this.bossZ + rand(-2, 2), this.B.blob, 3); this.audio.play('popBig', 0.8, 0.7 + i * 0.1); }, i * 220);
@@ -1075,24 +1734,15 @@ export class Game {
       }
     }
     C.shadow(this.px, this.pz, 0.5);
-    if (this.bossOn) C.shadow(this.bossX, this.bossZ, this.B.r * (1 - Math.min(0.5, this.bossY / 14)));
+    if (this.bossOn && !this.bossHide) C.shadow(this.bossX, this.bossZ, this.bossR * (1 - Math.min(0.5, this.bossY / 14)));
+    for (const k of this.kids) C.shadow(k.x, k.z, k.r * 0.9);
     C.end();
 
-    // boss model
-    if (this.bossOn) {
-      const B = this.boss;
-      B.root.position.set(this.bossX, this.bossY, this.bossZ);
-      B.root.rotation.y = this.bossYaw;
-      const t = performance.now() / 1000;
-      const sq = this.bossSquash * 0.1 + Math.sin(t * 5) * 0.03;
-      B.jelly.scale.set(1.25 * (1 - sq * 0.6), 1.25 * (1 + sq), 1.25 * (1 - sq * 0.6));
-      B.jelly.rotation.z = Math.sin(t * 3) * 0.04;
-      for (const m of B.mats) m.emissive.setScalar(this.bossFlash * 0.5);
-      if (this.bossState === 'down') { B.root.visible = this.bossT < 1.4; }
-    }
+    this.drawBoss(dt);
 
     // bullets
     for (const p of Object.values(this.shotPools)) p.begin();
+    this.beakPool.begin();
     const q = new THREE.Euler();
     for (const s of this.shots) {
       const pool = this.shotPools[s.kind];
@@ -1101,10 +1751,12 @@ export class Game {
       else if (s.kind === 'champ') pool.add(s.x, s.y, s.z, s.s, q.set((s.age ?? 0) * 0, ang, this.time * 20));
       else if (s.kind === 'chilli') { const k = Math.min(1, (s.age ?? 0) / 0.5); pool.add(s.x, s.y + k * 0.2, s.z, s.s * (1 + k * 2.2) * (1 - Math.max(0, s.life < 0.12 ? 1 - s.life / 0.12 : 0)), undefined, k < 0.3 ? 0xffe08a : k < 0.65 ? 0xff8a2a : 0xe8321e); }
       else if (s.kind === 'pea') pool.add(s.x, s.y, s.z, s.s);
+      else if (s.kind === 'duck') { const e = q.set(0, ang, Math.sin(this.time * 14 + s.x) * 0.2); const y = s.y + Math.abs(Math.sin(this.time * 9 + s.z)) * 0.12; pool.add(s.x, y, s.z, 0.8, e); this.beakPool.add(s.x, y, s.z, 0.8, e); }
       else if (s.kind === 'bubble') pool.add(s.x, s.y + Math.sin(s.life * 10) * 0.08, s.z, s.s * (1 + Math.sin(s.life * 14) * 0.05));
       else pool.add(s.x, s.y, s.z, s.s);
     }
     for (const p of Object.values(this.shotPools)) p.end();
+    this.beakPool.end();
     // trails: sherbet and smoke behind rockets, a whisk of air behind corks, a green streak behind peas
     if (dt > 0) for (const s of this.shots) {
       if (s.kind === 'rocket') { if (Math.random() < 0.7) this.fx.puff(s.x, s.y, s.z, 0.18, 0xfff0b0, 0.3, 0.2); if (Math.random() < 0.5) this.fx.puff(s.x, s.y + 0.1, s.z, 0.26, 0xe6e2da, 0.7, 0.5); if (Math.random() < 0.25) this.fx.sparkle(s.x, s.y, s.z, 1, 0.1, [0xffd08a, 0xff9a5c]); }
@@ -1165,11 +1817,138 @@ export class Game {
     const ac = this.acorns();
     if (ac && this.phase !== 'menu') for (let i = 0; i < ac.n; i++) { const a = this.time * ac.spin + i / ac.n * TAU; ap.add(this.px + Math.cos(a) * ac.r, 0.7 + Math.sin(a * 2) * 0.1, this.pz + Math.sin(a) * ac.r, 1, q.set(0, -a, 0.5)); }
     ap.end();
-    const mp = this.markerPool; mp.begin(); mp.end();
+    // where the boss's lobbed blobs will land (B8): a small red ring under each, closing in
+    const mp = this.markerPool; mp.begin();
+    for (const s of this.shots) if (s.foe && s.kind === 'blob') {
+      const tl = (s.vy + Math.sqrt(s.vy * s.vy + 28 * Math.max(0, s.y - 0.3))) / 14;
+      mp.add(s.x + s.vx * tl, 0.07, s.z + s.vz * tl, 0.45 + Math.min(1, tl) * 0.5);
+    }
+    mp.end();
 
     this.fx.update(rawDt * (this.phase === 'play' ? (this.hitStop > 0 ? 0.08 : this.slowMo) : this.phase === 'menu' || this.phase === 'won' || this.phase === 'over' ? 1 : 0.0001));
     this.bubbleT.value += rawDt;
     this.world.update(rawDt, this.hero.root.position);
+  }
+
+  /** The boss, its clones, the floor markings and everything else from the 0.7.0 boss fights. */
+  private drawBoss(dt: number): void {
+    const t = performance.now() / 1000, sv = new THREE.Vector3(), yq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), e = new THREE.Euler();
+    const grow = this.bossGrow(), S = JS * grow;
+    const fight = this.phase !== 'menu';
+    if (this.bossOn) {
+      const B = this.boss;
+      B.root.visible = !this.bossHide && !(this.bossState === 'down' && this.bossT >= 1.4);
+      const yaw = this.bossYaw + (this.bossState === 'dizzy' ? Math.sin(t * 9) * 0.3 : 0);
+      B.root.position.set(this.bossX, this.bossY, this.bossZ);
+      B.root.rotation.y = yaw;
+      if (this.bossTip > 0) {
+        // Baron Von Bundt on his side, rolling like a wheel
+        const k = this.bossTip;
+        B.jelly.scale.setScalar(S);
+        B.jelly.rotation.set(this.bossSpin, 0, k * Math.PI / 2);
+        B.jelly.position.set(k * this.bossTop * 0.5 * S, 0, 0);
+        B.root.position.y = this.bossY + k * this.bossW * S;
+      } else {
+        const sq = this.bossSquash * 0.1 + Math.sin(t * 5) * 0.03;
+        B.jelly.position.set(0, 0, 0);
+        B.jelly.scale.set(S * (1 - sq * 0.6), S * (1 + sq), S * (1 - sq * 0.6));
+        B.jelly.rotation.set(0, 0, Math.sin(t * 3) * 0.04 + (this.bossState === 'dizzy' ? Math.sin(t * 6) * 0.12 : 0));
+      }
+      if (this.lance) this.lance.rotation.x = -1.1 + this.bossLance * 1.18;
+      if (this.plate) this.plate.visible = this.bossTip < 0.05;
+      const f = this.bossFlash * 0.5, tint = (this.bossPhase - 1) * 0.1;
+      for (const m of B.mats) m.emissive.setRGB(f + tint, f + tint * 0.08, f + tint * 0.12);
+      // the weak spot, the bubble shield and the dizzy stars
+      const midY = this.bossY + this.bossTop * S * 0.5;
+      this.bullseye.visible = this.bossState === 'tired';
+      if (this.bullseye.visible) {
+        const cx = this.camera.position.x - this.bossX, cz = this.camera.position.z - this.bossZ, cl = Math.hypot(cx, cz) || 1;
+        this.bullseye.position.set(this.bossX + cx / cl * this.bossR * 1.05, midY, this.bossZ + cz / cl * this.bossR * 1.05);
+        this.bullseye.quaternion.copy(this.camera.quaternion);
+        this.bullseye.scale.setScalar(0.85 + Math.sin(t * 10) * 0.12);
+      }
+      this.shieldMesh.visible = this.bossShield > 0 && this.bossOn;
+      if (this.shieldMesh.visible) { this.shieldMesh.position.set(this.bossX, this.bossY + this.bossTop * S * 0.45, this.bossZ); this.shieldMesh.scale.set(this.bossR * 1.5 * (1 + Math.sin(t * 4) * 0.02), this.bossTop * S * 0.62, this.bossR * 1.5 * (1 + Math.cos(t * 4) * 0.02)); }
+      this.bossStars.visible = this.bossState === 'dizzy';
+      if (this.bossStars.visible) {
+        this.bossStars.position.set(this.bossX, this.bossY + this.bossTop * S + 0.4, this.bossZ);
+        this.bossStars.children.forEach((st, i) => { const a = t * 2.6 + i / 5 * TAU; st.position.set(Math.cos(a) * this.bossR * 0.7, Math.sin(a * 2) * 0.2, Math.sin(a) * this.bossR * 0.7); st.rotation.set(0, this.camYaw + Math.sin(t * 5 + i) * 0.5, Math.sin(t * 3 + i) * 0.4); st.scale.setScalar(3); });
+      }
+      // the spring glove
+      this.glove.visible = this.gloveK > 0.001;
+      if (this.glove.visible) {
+        const fx = Math.sin(this.bossYaw), fz = Math.cos(this.bossYaw), L = this.gloveK * this.gloveLen;
+        this.glove.position.set(this.bossX + fx * this.bossR * 0.6, 1.7, this.bossZ + fz * this.bossR * 0.6);
+        this.glove.lookAt(this.glove.position.x + fx, 1.62, this.glove.position.z + fz);
+        this.spring.scale.set(1.5, 1.5, Math.max(0.01, L)); this.gloveHead.position.z = L + 0.4; this.gloveHead.scale.setScalar(1.6);
+      }
+    } else { this.bullseye.visible = this.shieldMesh.visible = this.bossStars.visible = this.glove.visible = false; }
+    // the little jelly knights and Mister Springles' decoy boxes (clones of the boss model)
+    for (const k of this.kids) {
+      const kS = JS * k.s * (k.decoy ? grow : 1), sq = Math.sin(t * 6 + k.t) * 0.04 + (k.y < 0.15 ? 0.12 : 0);
+      k.root.position.set(k.x, k.y, k.z);
+      k.root.rotation.y = Math.atan2(this.px - k.x, this.pz - k.z);
+      k.jelly.position.set(0, 0, 0); k.jelly.rotation.set(0, 0, 0);
+      k.jelly.scale.set(kS * (1 + sq * 0.6), kS * (1 - sq), kS * (1 + sq * 0.6));
+    }
+    // floor markings: circles and lanes that fill up red (attacks) or amber (the room)
+    const TP = this.telePools;
+    for (const p of Object.values(TP)) p.begin();
+    for (const T of this.tele) {
+      const k = Math.min(1, T.t / T.max), c = T.col ?? RED, pulse = k > 0.75 ? 1 + Math.sin(T.t * 30) * 0.035 : 1;
+      if (T.kind === 'circle') {
+        TP.disc.add(T.x, 0.06, T.z, T.r, undefined, c);
+        TP.fill.add(T.x, 0.065, T.z, Math.max(0.01, T.r * k), undefined, c);
+        TP.edge.add(T.x, 0.07, T.z, T.r * pulse, undefined, 0xffffff);
+      } else {
+        const lx = T.x2 - T.x, lz = T.z2 - T.z, L = Math.hypot(lx, lz) || 1;
+        yq.setFromAxisAngle(up, Math.atan2(lx, lz));
+        TP.line.add(T.x, 0.06, T.z, sv.set(T.r, 1, L), yq, c);
+        TP.lineFill.add(T.x, 0.065, T.z, sv.set(T.r, 1, Math.max(0.01, L * k)), yq, c);
+        const nx = lz / L, nz = -lx / L;
+        for (const g of [-1, 1]) TP.lineEdge.add(T.x + nx * T.r * 0.5 * g, 0.07, T.z + nz * T.r * 0.5 * g, sv.set(0.12, 1, L), yq, 0xffffff);
+      }
+    }
+    const sw = this.swirlPool; sw.begin();
+    for (const Z of this.zones) {
+      const fade = Math.min(1, (Z.max - Z.t) / 0.3);
+      if (Z.kind === 'hob') { const hot = 0.5 + 0.5 * Math.sin(t * 14); TP.disc.add(Z.x, 0.06, Z.z, Z.r * fade, undefined, hot > 0.5 ? 0xff5a1a : 0xffa02a); TP.fill.add(Z.x, 0.065, Z.z, Z.r * 0.7 * fade, undefined, 0xffc83d); TP.edge.add(Z.x, 0.07, Z.z, Z.r * fade, undefined, 0xff3a1a); }
+      else if (Z.kind === 'drain') {
+        TP.disc.add(Z.x, 0.06, Z.z, Z.r * fade, undefined, 0x2a6ab8); TP.fill.add(Z.x, 0.065, Z.z, 1.2 * fade, undefined, 0x1a3a6a);
+        for (let i = 0; i < 4; i++) sw.add(Z.x, 0.08, Z.z, Z.r * (0.45 + i * 0.17) * fade, e.set(0, Z.t * (5 - i * 0.6) + i * 1.7, 0));
+      } else { const lx = Z.x2 - Z.x, lz = Z.z2 - Z.z, L = Math.hypot(lx, lz) || 1; yq.setFromAxisAngle(up, Math.atan2(lx, lz)); TP.lineFill.add(Z.x, 0.065, Z.z, sv.set(Z.r * fade, 1, L), yq, 0xf0f0f4); }
+    }
+    sw.end();
+    for (const p of Object.values(TP)) p.end();
+    // things lobbed and dropped onto the markings
+    const DP = this.dropPools;
+    for (const p of Object.values(DP)) p.begin();
+    for (const T of this.tele) {
+      const D = T.drop; if (!D) continue;
+      const k = T.t / T.max;
+      let x = T.x, y: number, z = T.z;
+      if (D.arc) { x = D.sx + (T.x - D.sx) * k; z = D.sz + (T.z - D.sz) * k; y = 4.5 * (1 - k) + Math.sin(k * Math.PI) * 6 + 0.45; }
+      else { const fk = (k - 0.3) / 0.7; if (fk <= 0) continue; y = 0.5 * D.s + 18 * (1 - fk * fk); }
+      const spin = D.kind === 'cherry' ? e.set(0, 0, 0) : e.set(t * 4 + T.x, t * 3, 0);
+      const sc = D.kind === 'cherry' ? 0.42 : D.kind === 'apple' ? 0.9 * D.s : D.kind === 'block' ? 1.1 * D.s : D.s;
+      DP[D.kind].add(x, y, z, sc, spin, D.kind === 'block' ? D.c : undefined);
+    }
+    for (const p of Object.values(DP)) p.end();
+    // icing puddles, water rings, Gnorman's dirt mound
+    const pp = this.puddlePool; pp.begin();
+    for (let i = this.puddles.length - 1; i >= 0; i--) {
+      const P = this.puddles[i]; P.t += dt;
+      if (P.t > 7 || !fight) { this.puddles.splice(i, 1); continue; }
+      const k = Math.min(1, P.t / 0.2) * Math.min(1, (7 - P.t) / 0.6);
+      pp.add(P.x, 0.03, P.z, sv.set(P.r * k, 1, P.r * k));
+    }
+    pp.end();
+    const wp = this.wavePool, fp = this.foamPool; wp.begin(); fp.begin();
+    for (const w of this.waves) { const h = 1.0 + Math.sin(w.r * 2) * 0.1; wp.add(w.x, 0, w.z, sv.set(w.r, h, w.r)); fp.add(w.x, h, w.z, sv.set(w.r, 1, w.r)); }
+    wp.end(); fp.end();
+    const mp = this.moundPool; mp.begin();
+    if (this.bossOn && this.bossHide) mp.add(this.bossX, 0, this.bossZ, 1 + Math.sin(t * 12) * 0.06, e.set(0, t * 2, 0));
+    mp.end();
   }
 
   private bubbleT = { value: 0 };
@@ -1182,7 +1961,9 @@ export class Game {
     const fx = -Math.sin(this.camYaw), fz = -Math.cos(this.camYaw);
     const stage = this.phase === 'menu' || this.phase === 'won' || this.phase === 'over';
     const won = this.phase === 'won';
-    const dist = this.phase === 'menu' ? 4.2 + Math.sin(this.time * 0.11) * 0.35 : stage ? (won ? 5.2 : 4.4) : 7.6, h = this.phase === 'menu' ? 1.6 + Math.sin(this.time * 0.17) * 0.15 : stage ? (won ? 2.1 : 1.5) : 4.0;
+    // the camera pulls back and up for the (bigger) bosses
+    this.bossCam += ((this.bossOn && !stage ? 1 : 0) - this.bossCam) * (1 - Math.exp(-dt * 1.5));
+    const dist = this.phase === 'menu' ? 4.2 + Math.sin(this.time * 0.11) * 0.35 : stage ? (won ? 5.2 : 4.4) : 7.6 + this.bossCam * 2.2, h = this.phase === 'menu' ? 1.6 + Math.sin(this.time * 0.17) * 0.15 : stage ? (won ? 2.1 : 1.5) : 4.0 + this.bossCam * 1.2;
     let pos = v3.set(this.px - fx * dist, h, this.pz - fz * dist);
     let look = new THREE.Vector3(this.px + fx * 4.5, 0.9, this.pz + fz * 4.5);
     if (stage) { const rx = Math.cos(this.camYaw), rz = -Math.sin(this.camYaw); const side = innerWidth > 700 ? (this.phase === 'menu' ? 1.75 : 1.5) : 0; look.set(this.px - rx * side, won ? 1.3 : 0.95, this.pz - rz * side); }
@@ -1192,9 +1973,9 @@ export class Game {
       // a sweep round the boss as it lands: from low on one side, rising round to face it from Biscuit's side
       const k = 1 - this.introT / this.introMax, e = k * k * (3 - 2 * k);
       const base = Math.atan2(this.px - bx, this.pz - bz), a = base - 1.3 + e * 1.3;
-      const r = 15 - e * 4;
-      pos = new THREE.Vector3(bx + Math.sin(a) * r, 1.6 + e * 2.2, bz + Math.cos(a) * r);
-      look = new THREE.Vector3(bx, Math.max(2.5, this.bossY + 2.5), bz);
+      const r = 19 - e * 5;
+      pos = new THREE.Vector3(bx + Math.sin(a) * r, 2 + e * 3, bz + Math.cos(a) * r);
+      look = new THREE.Vector3(bx, Math.max(3.4, this.bossY + 3.4), bz);
       if (this.introT <= 0) this.camYaw = Math.atan2(-(bx - this.px), -(bz - this.pz));
     }
     if (this.camOverride) { pos = this.camOverride.pos; look = this.camOverride.look; }

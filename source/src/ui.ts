@@ -35,7 +35,8 @@ export class UI {
   settings: Settings = { ...DEFAULTS };
   private hud = h('div', 'hud');
   private hpFill!: HTMLElement; private hpText!: HTMLElement; private xpFill!: HTMLElement; private lvText!: HTMLElement; private waveText!: HTMLElement; private killText!: HTMLElement; private gunsEl!: HTMLElement;
-  private bossEl = h('div', 'bossbar', '<div class="name"></div><div class="bar"><i></i></div>');
+  private bossEl = h('div', 'bossbar', '<div class="name"></div><div class="bar"><i></i><b class="notch" style="left:33.3%"></b><b class="notch" style="left:66.6%"></b><em class="shield"></em></div>');
+  private hazeEl = h('div', 'haze', '');
   private bannerEl = h('div', 'banner');
   private numbersEl = h('div', 'numbers');
   private touchEl = h('div', 'touch');
@@ -53,7 +54,7 @@ export class UI {
     parent.append(this.root);
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem('squeakshot.settings') || '{}')); } catch { /* ignore */ }
     this.buildHud();
-    this.root.append(this.numbersEl, this.hud, this.bossEl, this.bannerEl, this.touchEl, this.hintEl, this.menuEl);
+    this.root.append(this.numbersEl, this.hazeEl, this.hud, this.bossEl, this.bannerEl, this.touchEl, this.hintEl, this.menuEl);
     this.buildTouch();
     this.apply();
     input.onNav = d => this.nav(d);
@@ -160,6 +161,12 @@ export class UI {
   /** Reset the HUD's memory at the start of a run (so the first frame does not shake or burst). */
   private resetHud(): void { this.lastHp = -1; this.lastKills = -1; this.lastLevel = 1; this.lastWave = -1; this.gunsKey = ''; }
 
+  /** King Dustbunny's dust storm closing in round the edges of the screen (0.7.0). */
+  haze(k: number): void { this.hazeEl.style.opacity = String(k); }
+
+  /** A bubble shield over the boss bar (Admiral Quackers, 0.7.0): k is what is left of it, 0 hides it. */
+  bossShield(k: number): void { const e = this.bossEl.querySelector('.shield') as HTMLElement; e.style.width = `${k * 100}%`; e.style.opacity = k > 0 ? '1' : '0'; }
+
   bossBar(show: boolean, k: number, name = ''): void {
     this.bossEl.classList.toggle('on', show);
     if (name) (this.bossEl.querySelector('.name') as HTMLElement).textContent = name;
@@ -213,11 +220,19 @@ export class UI {
   }
 
   /** A gun's name in big gold letters over the action, like a trailer title (0.6.0). */
+  /** Callouts wait their turn (0.7.0: boss fights can fire two at once), and only two at most stay queued. */
+  private calloutFree = 0; private calloutWaiting = 0;
   callout(title: string, sub: string, colour: string): void {
-    const el = h('div', 'callout', `<b>${title}</b><small style="--c:${colour}">${sub}</small>`);
-    this.root.append(el);
-    setTimeout(() => el.remove(), 1900);
-    this.audio.play('card', 0.5);
+    const now = performance.now(), at = Math.max(now, this.calloutFree);
+    if (at > now && this.calloutWaiting >= 2) return;
+    this.calloutFree = at + 1700;
+    const show = () => {
+      const el = h('div', 'callout', `<b>${title}</b><small style="--c:${colour}">${sub}</small>`);
+      this.root.append(el);
+      setTimeout(() => el.remove(), 1900);
+      this.audio.play('card', 0.5);
+    };
+    if (at <= now) show(); else { this.calloutWaiting++; setTimeout(() => { this.calloutWaiting--; show(); }, at - now); }
   }
 
   private v = new THREE.Vector3();

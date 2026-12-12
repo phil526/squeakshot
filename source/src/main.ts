@@ -48,6 +48,8 @@ const game = new Game(scene, camera, world, input, audio, {
   bossBar: (s, k, n) => ui.bossBar(s, k, n),
   shake: () => game.shake(),
   bossCard: (n, t, c) => ui.bossCard(n, t, c),
+  haze: k => ui.haze(k),
+  bossShield: k => ui.bossShield(k),
 });
 ui.game = game;
 game.setArea(firstArea);

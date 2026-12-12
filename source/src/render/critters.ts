@@ -219,6 +219,16 @@ export function makeJellyKnight(): { root: THREE.Group; jelly: THREE.Group; mats
   }
   const mouth = new THREE.Mesh(SPH, toon(0x6a1a2a)); mouth.scale.set(0.5, 0.2, 0.2); mouth.position.set(0, 1.6, 1.95); mouth.userData.noOutline = true; jelly.add(mouth);
   const moust = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.09, 8, 16, Math.PI), toon(0xfff6ea)); moust.position.set(0, 1.92, 2.02); moust.rotation.z = Math.PI; jelly.add(moust);
+  // 0.7.0: a candy-striped lance for his charge, held at his side (the game lowers it, by name, as he charges)
+  const lance = new THREE.Group(); lance.name = 'lance'; lance.position.set(2.05, 1.75, 0.6); lance.rotation.x = -1.1; jelly.add(lance);
+  const segs = 6, len = 4.2;
+  for (let i = 0; i < segs; i++) {
+    const r0 = 0.36 * (1 - i / segs), r1 = 0.36 * (1 - (i + 1) / segs) + 0.012;
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, len / segs, 14), toon(i % 2 ? 0xffffff : 0xff4f6b)); c.rotation.x = Math.PI / 2; c.position.z = 0.35 + (i + 0.5) * len / segs; lance.add(c);
+  }
+  const guard = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.1, 20), toon(0xffc83d)); guard.rotation.x = Math.PI / 2; guard.position.z = 0.3; lance.add(guard);
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.8, 10), toon(0x8a5a34)); grip.rotation.x = Math.PI / 2; grip.position.z = -0.1; lance.add(grip);
+  lance.traverse(o => { o.userData.noCrack = true; });
   outline(jelly, 0.05);
   const mats = [bodyMat];
   return { root, jelly, mats };

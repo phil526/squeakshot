@@ -83,7 +83,7 @@ function gnome(): BossModel {
 function bundt(): BossModel {
   const root = new THREE.Group(), g = new THREE.Group(); root.add(g);
   const cake = ownToon(0xc98a4a), icing = ownToon(0xfff6ea);
-  put(g, new THREE.CylinderGeometry(3.0, 2.8, 0.22, 40), toon(0xeef4ff), [0, 0.11, 0]);
+  put(g, new THREE.CylinderGeometry(3.0, 2.8, 0.22, 40), toon(0xeef4ff), [0, 0.11, 0]).name = 'plate';   // hidden while he rolls (0.7.0)
   // the cake's cross-section, spun round and fluted
   const pts: THREE.Vector2[] = [];
   const outline2: [number, number][] = [[0.75, 0.2], [2.55, 0.2], [2.6, 0.9], [2.45, 1.8], [2.1, 2.55], [1.6, 2.9], [1.1, 2.85], [0.8, 2.6], [0.75, 0.2]];
