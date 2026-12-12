@@ -40,7 +40,8 @@ const firstArea = (keys.includes(Q.get('area') || '') ? Q.get('area') : keys.inc
 world.build(firstArea);
 const ui = new UI(app, input, audio, camera);
 const game = new Game(scene, camera, world, input, audio, {
-  dmg: (p, n, c) => ui.dmg(p, n, c),
+  dmg: (p, n, c, k) => ui.dmg(p, n, c, k),
+  callout: (t, s, c) => ui.callout(t, s, c),
   banner: (a, b, c) => ui.banner(a, b, c),
   levelUp: cards => ui.levelUp(cards),
   end: s => ui.end(s),

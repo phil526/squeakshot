@@ -8,7 +8,8 @@ import { type Buf, SR, amp, decay, fade, filt, fm, grains, hump, mix, noise, nor
 import { menuTick, menuChime, CHIME_LEVEL } from './chimes';
 
 export type Sfx = 'cork' | 'pea' | 'seed' | 'bubble' | 'rocket' | 'boom' | 'hit' | 'pop' | 'popBig' | 'crumb' | 'level' | 'hurt' | 'roll' |
-  'wave' | 'boss' | 'slam' | 'spit' | 'heal' | 'win' | 'lose' | 'tick' | 'chime' | 'bonk' | 'card';
+  'wave' | 'boss' | 'slam' | 'spit' | 'heal' | 'win' | 'lose' | 'tick' | 'chime' | 'bonk' | 'card' |
+  'zap' | 'squirt' | 'champ' | 'reload' | 'swap';
 import type { Track } from '../data';
 export type { Track };
 
@@ -52,6 +53,11 @@ function make(): Record<Sfx, Buf> {
     lose: done(mix(...[7, 4, 0, -5].map((s, i) => [amp(osc(0.7, nf(s + 12), 'tri'), pluck(0.01, 0.25)), 0.7, i * 0.18] as [Buf, number, number])), 0.6),
     bonk: done(mix([amp(osc(0.1, slide(700, 350, 0.02)), decay(0.03)), 1], [amp(filt(noise(0.05, r), 'bp', 1200, 3), decay(0.01)), 0.6]), 0.4),
     card: done(amp(filt(noise(0.15, r), 'bp', slide(1500, 3500, 0.05), 1.5), hump(0.15)), 0.3),
+    zap: done(mix([amp(filt(noise(0.22, r), 'bp', slide(3200, 1800, 0.1), 2), decay(0.06)), 1], [amp(osc(0.2, t => 220 + Math.sin(t * 900) * 160, 'saw'), decay(0.05)), 0.5]), 0.4),
+    squirt: done(amp(filt(noise(0.12, r), 'bp', slide(900, 1600, 0.05), 1.3), hump(0.12)), 0.25),
+    champ: done(mix([amp(osc(0.2, slide(700, 180, 0.03)), decay(0.04)), 1], [amp(filt(noise(0.5, r), 'hp', slide(3000, 6000, 0.2)), hump(0.5, 0.4)), 0.6, 0.04]), 0.7, 0.1),
+    reload: done(mix([amp(filt(noise(0.04, r), 'bp', 2600, 3), decay(0.008)), 1], [amp(filt(noise(0.04, r), 'bp', 1800, 3), decay(0.01)), 0.9, 0.12]), 0.35),
+    swap: done(amp(filt(noise(0.18, r), 'bp', slide(800, 2600, 0.08), 1.6), hump(0.18)), 0.3),
     tick: done(menuTick(), CHIME_LEVEL.tick * 2, 0.004),
     chime: done(menuChime(), CHIME_LEVEL.chime * 2.6, 0.15),
   };

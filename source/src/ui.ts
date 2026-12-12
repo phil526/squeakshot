@@ -6,7 +6,7 @@ import './ui.css';
 import { type Input, type PadNav, IS_XBOX } from './input';
 import type { Audio } from './audio/audio';
 import type { Game, Card, RunStats } from './game';
-import { GUNS, BOSS_WAVE, AREAS, areaIndex, gunLevelText, MAX_GUN_LV, type AreaKey } from './data';
+import { GUNS, BOSS_WAVE, AREAS, areaIndex, gunLevelText, MAX_GUN_LV, magOf, type AreaKey } from './data';
 import { Game as GameCls } from './game';
 import { ICONS } from './icons';
 import { KINDS, type Kind } from './data';
@@ -28,7 +28,7 @@ const DEFAULTS: Settings = { sound: 8, music: 6, vibration: true, touch: 'joysti
 
 const h = (tag: string, cls = '', html = ''): HTMLElement => { const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e; };
 
-interface Num { el: HTMLElement; p: THREE.Vector3; t: number; vy: number }
+interface Num { el: HTMLElement; p: THREE.Vector3; t: number; vy: number; n: number; key?: object; crit: boolean }
 
 export class UI {
   root = h('div', 'ui in-menu');
@@ -96,6 +96,7 @@ export class UI {
   private hurtEl = h('div', 'hurtflash');
   private fxEl = h('div', 'uifx');
   private gunsKey = '';
+  private ammoEls: { box: HTMLElement; bar: HTMLElement | null; txt: HTMLElement | null }[] = [];
   private lastHp = -1; private lastKills = -1; private lastLevel = 1; private lastWave = -1;
   /** restart a one-shot CSS animation */
   private kick(el: Element, cls: string): void { el.classList.remove(cls); void (el as HTMLElement).offsetWidth; el.classList.add(cls); }
@@ -127,9 +128,21 @@ export class UI {
     if (key !== this.gunsKey) {
       const grew = this.gunsKey && key.length > this.gunsKey.length;
       this.gunsKey = key;
-      this.gunsEl.innerHTML = g.guns.map(x => `<div class="gun"><span class="ic">${ICONS[x.id]}</span><span class="pips">${'<i class="on"></i>'.repeat(x.lv)}${'<i></i>'.repeat(MAX_GUN_LV - x.lv)}</span></div>`).join('');
+      this.gunsEl.innerHTML = g.guns.map(x => `<div class="gun"><span class="ic">${ICONS[x.id]}</span><span class="pips">${'<i class="on"></i>'.repeat(x.lv)}${'<i></i>'.repeat(MAX_GUN_LV - x.lv)}</span>${GUNS[x.id].mag ? '<em class="ammo"><i></i><u></u></em>' : ''}</div>`).join('');
       if (grew) this.kick(this.gunsEl.lastElementChild!, 'arrive');
+      this.ammoEls = [...this.gunsEl.children].map(c => ({ box: c as HTMLElement, bar: c.querySelector<HTMLElement>('.ammo i'), txt: c.querySelector<HTMLElement>('.ammo u') }));
     }
+    // ammo left in each magazine, a reload sweep when it is empty, and a glow on the gun in his paws
+    g.guns.forEach((x, i) => {
+      const a = this.ammoEls[i]; if (!a) return;
+      a.box.classList.toggle('held', x.id === g.held);
+      if (!a.bar || !a.txt) return;
+      const mag = magOf(x.id, x.lv), rl = x.rl > 0;
+      a.box.classList.toggle('reloading', rl);
+      a.bar.style.width = `${(rl ? 1 - x.rl / GUNS[x.id].reload : x.ammo / mag) * 100}%`;
+      const t = rl ? 'RELOAD' : `${x.ammo}/${mag}`;
+      if (a.txt.textContent !== t) a.txt.textContent = t;
+    });
   }
 
   /** Small gold stars that burst out of an element (level up, a pick, a grade stamp). */
@@ -178,13 +191,33 @@ export class UI {
 
   // ---------------------------------------------------------------- damage numbers
 
-  dmg(p: THREE.Vector3, n: number, crit: boolean): void {
+  /** Chunky damage numbers (0.6.0): hits on the same critter in quick succession stack into one growing number. */
+  dmg(p: THREE.Vector3, n: number, crit: boolean, key?: object): void {
+    if (key && !crit) {
+      const o = this.nums.find(x => x.key === key && !x.crit && x.t < 0.42);
+      if (o) { o.n += n; o.t = Math.min(o.t, 0.12); o.vy = Math.max(o.vy, 0.8); this.numText(o); o.el.classList.remove('bump'); void o.el.offsetWidth; o.el.classList.add('bump'); return; }
+    }
     if (this.nums.length > 70) { const o = this.nums.shift()!; o.el.style.display = 'none'; this.numFree.push(o.el); }
     const el = this.numFree.pop() ?? this.numbersEl.appendChild(h('div', 'num'));
     el.className = crit ? 'num crit' : 'num';
-    el.textContent = String(Math.round(n));
     el.style.display = '';
-    this.nums.push({ el, p: p.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.5, 0, (Math.random() - 0.5) * 0.5)), t: 0, vy: 1.6 });
+    const o: Num = { el, p: p.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.5, 0, (Math.random() - 0.5) * 0.5)), t: 0, vy: 1.6, n, key, crit };
+    this.numText(o);
+    this.nums.push(o);
+  }
+  private numText(o: Num): void {
+    const v = Math.round(o.n);
+    o.el.textContent = (v >= 10000 ? `${Math.round(v / 1000)}K` : v >= 1000 ? `${(v / 1000).toFixed(1)}K` : String(v)) + (o.crit ? '!' : '');
+    // bigger numbers come up bigger
+    o.el.style.setProperty('--s', String(Math.min(1.9, 0.85 + Math.log10(Math.max(1, v)) * 0.32)));
+  }
+
+  /** A gun's name in big gold letters over the action, like a trailer title (0.6.0). */
+  callout(title: string, sub: string, colour: string): void {
+    const el = h('div', 'callout', `<b>${title}</b><small style="--c:${colour}">${sub}</small>`);
+    this.root.append(el);
+    setTimeout(() => el.remove(), 1900);
+    this.audio.play('card', 0.5);
   }
 
   private v = new THREE.Vector3();
@@ -192,13 +225,13 @@ export class UI {
     const w = innerWidth, hgt = innerHeight;
     for (let i = this.nums.length - 1; i >= 0; i--) {
       const n = this.nums[i]; n.t += dt;
-      if (n.t > 0.7) { n.el.style.display = 'none'; this.numFree.push(n.el); this.nums.splice(i, 1); continue; }
+      if (n.t > 0.75) { n.el.style.display = 'none'; this.numFree.push(n.el); this.nums.splice(i, 1); continue; }
       n.p.y += n.vy * dt; n.vy *= 0.92;
       this.v.copy(n.p).project(this.camera);
       if (this.v.z > 1) { n.el.style.display = 'none'; continue; }
-      const k = n.t < 0.1 ? 0.6 + n.t * 6 : 1;
+      const k = n.t < 0.08 ? 0.5 + n.t * 12 : n.t < 0.16 ? 1.46 - (n.t - 0.08) * 5.75 : 1;
       n.el.style.transform = `translate(${(this.v.x * 0.5 + 0.5) * w}px, ${(-this.v.y * 0.5 + 0.5) * hgt}px) translate(-50%, -50%) scale(${k})`;
-      n.el.style.opacity = String(n.t > 0.45 ? 1 - (n.t - 0.45) / 0.25 : 1);
+      n.el.style.opacity = String(n.t > 0.5 ? 1 - (n.t - 0.5) / 0.25 : 1);
     }
     const playing = this.game.phase === 'play';
     if (playing) this.updateHud();

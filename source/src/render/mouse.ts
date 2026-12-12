@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { toon, outline } from './toon';
+import type { GunId } from '../data';
 
 // colours from the Nano Banana concept sheet (0.4.0): soft dove grey, cream belly and muzzle, rose pink ears and paws
 export const FUR = 0xa9a9ae;
@@ -41,10 +42,14 @@ export interface MousePose {
   wave?: number;         // 0..1 through a wave hello, or -1
   sniff?: number;        // 0..1 through a sniff, or -1
   dazed?: boolean;       // sat down with stars round his head (lost)
+  aimPitch?: number;     // radians up to the target (0.6.0)
+  kick?: number;         // how hard the shot that went this frame shoves (gun weight)
+  reload?: number;       // 0..1 through a reload, or -1
+  swap?: number;         // 0..1 through flipping a new gun into his paws, or -1
 }
 
 /** What the game needs from a hero model (the code-made one or the Tripo one). */
-export interface Hero { root: THREE.Group; gun: THREE.Group; muzzle: THREE.Object3D; update(p: MousePose): void; /** can sit down dazed (else he tips over) */ sits?: boolean }
+export interface Hero { root: THREE.Group; gun: THREE.Group; muzzle: THREE.Object3D; update(p: MousePose): void; /** can sit down dazed (else he tips over) */ sits?: boolean; /** put another gun model in his paws (0.6.0) */ setGun?(id: GunId): void }
 
 export class MouseModel implements Hero {
   root = new THREE.Group();

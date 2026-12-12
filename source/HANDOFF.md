@@ -67,3 +67,13 @@ Toy Room (Mister Springles), Bathroom (Admiral Quackers), Basement (King Dustbun
 ## 0.5.1 (11 Dec 2026)
 - Painted Gemini logo: assets/ui/logo.webp (title screen picks it up automatically; type logo stays as the fallback). Original art/gemini/03-logo.jpg.
 - Painted Gemini floors/walls: assets/tex/concrete.jpg (Basement), paving.jpg (Front Doorstep floor), bricks.jpg (Front Doorstep house wall), made tileable with tools/tex/tileable.py <src> <out> 512 0.12. Originals in art/gemini/tex/.
+
+## 0.6.0 (12 Dec 2026): guns and hits (Philip's "add all of them" to G1-G10)
+- G1 src/render/guns.ts makeGun(id): a toy model per gun (paw guns x1.45, shoulder guns x1.2); TripoMouse.setGun(id) swaps it, outlines it, takes its muzzle. game.held = the gun in his paws; another gun that fires takes over after 1.4 s held (holdGun: flip-in swap anim). ?guns=a,b,c gives guns at start (test).
+- G2 pose.aimPitch (tips up at tall targets), pose.kick = GunDef.kick recoil; shoulder guns rock him back; rocket/champ shove Biscuit back.
+- G3 GunDef.mag/reload, magOf(id,lv) (+25%/level), Gun.ammo/rl; reload twirl (pose.reload); HUD crates show ammo bar + n/m, RELOAD sweep, held crate raised. Fire rate x1.12 to make up for reloads.
+- G4 hooks.callout(title, sub, colour): after a card pick, the gun's name in gold (ui .callout).
+- G5 hpBg/hpFg instanced bars over hurt critters. G6 ui.dmg(p,n,crit,key): same-critter hits stack for 0.42 s, size grows with log10, K for thousands, crits orange with "!".
+- G7 Enemy.spin/spinV/stun (big ones stagger), heavier knockback on small ones; streak pool behind shots. G9 game.poof() cloud clusters (rocket boom has a flash + white shockwave + sprinkles; heavy boss hits, big crits). G10 pickRing = crumb magnet radius.
+- G8 new guns: chilli (stream, L5 burn), zap (chain lightning, bolts drawn with boltPool, L5 zaps twice), champ (huge piercing cork, foam splash from L3). Icons in icons.ts.
+- Sounds: zap/squirt/champ from ElevenLabs (flow H0xO4N5ZlNhhVFbDbFSs, sessions in tools/audio/sessions.txt, proc.py PICK; `python3 proc.py raw ../../assets/audio/sfx zap,squirt,champ`); reload/swap synth.

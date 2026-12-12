@@ -17,9 +17,13 @@ PICK={
  'wave':('wave_1',0.55,0.3,2.4), 'boss':('boss_3',0.6,0.25,2.0), 'slam':('slam_2',0.85,0.2,1.2),
  'spit':('spit_3',0.45,0.08,0.6), 'heal':('heal_4',0.95,0.1,0.9), 'win':('win_2',0.75,0.4,2.2),
  'lose':('lose_4',0.65,0.3,2.4), 'bonk':('bonk_2',0.45,0.05,0.3), 'card':('card_3',0.6,0.05,0.35),
+ # 0.6.0: the three new guns
+ 'zap':('zap_4',0.45,0.05,0.45), 'squirt':('squirt_1',0.35,0.05,0.3), 'champ':('champ_3',0.75,0.12,0.9),
 }
 src,dst=sys.argv[1],sys.argv[2]; os.makedirs(dst,exist_ok=True)
+only=sys.argv[3].split(',') if len(sys.argv)>3 else None
 for name,(take,peak,tail,mx) in PICK.items():
+    if only and name not in only: continue
     f=f'{src}/{take}.mp3'
     if not os.path.exists(f): print('skip',name); continue
     x=load(f); a=np.abs(x); pk=a.max()
