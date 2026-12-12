@@ -199,7 +199,15 @@ export class Audio {
     if (b.numberOfChannels && b.duration > 1) { src.loopStart = 0.03; src.loopEnd = b.duration - 0.03; }
     const g = ctx.createGain(); g.gain.value = 0; g.gain.setTargetAtTime(1, now + 0.15, 0.55);
     src.connect(g); g.connect(this.musicGain); src.start(0, src.loopStart);
+    src.playbackRate.value = this.rate;
     this.song = { key: k, src, g };
+  }
+
+  /** Speed the tune up a touch (a boss's later phases, 0.7.0); 1 is normal. */
+  private rate = 1;
+  musicRate(r: number): void {
+    this.rate = r;
+    if (this.ctx && this.song) this.song.src.playbackRate.setTargetAtTime(r, this.ctx.currentTime, 0.4);
   }
 
   setVolumes(sfx: number, music: number): void {

@@ -38,17 +38,17 @@ export interface BossDef {
 export interface AreaDef { key: AreaKey; name: string; blurb: string; safe: string; hp: number; music: Track; boss: BossDef; colour: string }
 export const AREAS: AreaDef[] = [
   { key: 'meadow', name: 'Picnic Meadow', blurb: 'A sunny picnic overrun by gummy critters.', safe: 'THE MEADOW IS SAFE', hp: 1, music: 'meadow', colour: '#74c94a',
-    boss: { name: 'SIR WOBBLESWORTH', title: 'THE JELLY KNIGHT', hp: 4200, r: 2.4, blob: 0xff5a7a, jump: 0.45, spit: 0.35, call: 0.2, beaten: 'SIR WOBBLESWORTH IS JELLY ON A PLATE' } },
+    boss: { name: 'SIR WOBBLESWORTH', title: 'THE JELLY KNIGHT', hp: 4850, r: 3.2, blob: 0xff5a7a, jump: 0.45, spit: 0.35, call: 0.2, beaten: 'SIR WOBBLESWORTH IS JELLY ON A PLATE' } },
   { key: 'doorstep', name: 'Front Doorstep', blurb: 'The critters fled up the garden path to the front door.', safe: 'THE DOORSTEP IS SAFE', hp: 1.1, music: 'house', colour: '#e8a25c',
-    boss: { name: 'GNORMAN', title: 'THE GRUMPY GARDEN GNOME', hp: 5000, r: 2.3, blob: 0x8a5a34, jump: 0.55, spit: 0.3, call: 0.15, beaten: 'GNORMAN IS BACK ON HIS TOADSTOOL' } },
+    boss: { name: 'GNORMAN', title: 'THE GRUMPY GARDEN GNOME', hp: 5750, r: 3.1, blob: 0x8a5a34, jump: 0.55, spit: 0.3, call: 0.15, beaten: 'GNORMAN IS BACK ON HIS TOADSTOOL' } },
   { key: 'kitchen', name: 'Kitchen Floor', blurb: 'Under the table, between the crumbs and the cereal.', safe: 'THE KITCHEN IS SAFE', hp: 1.2, music: 'house', colour: '#4fc1b0',
-    boss: { name: 'BARON VON BUNDT', title: 'THE CAKE THAT WOULD NOT SET', hp: 5800, r: 2.6, blob: 0xfff1c8, jump: 0.35, spit: 0.45, call: 0.2, beaten: 'BARON VON BUNDT IS JUST DESSERT' } },
+    boss: { name: 'BARON VON BUNDT', title: 'THE CAKE THAT WOULD NOT SET', hp: 6650, r: 3.5, blob: 0xfff1c8, jump: 0.35, spit: 0.45, call: 0.2, beaten: 'BARON VON BUNDT IS JUST DESSERT' } },
   { key: 'toys', name: 'Toy Room', blurb: 'Building blocks, crayons and a rug the size of a field.', safe: 'THE TOY ROOM IS SAFE', hp: 1.3, music: 'toys', colour: '#8f7cff',
-    boss: { name: 'MISTER SPRINGLES', title: 'THE JACK IN THE BOX', hp: 6600, r: 2.3, blob: 0x6aa8ff, jump: 0.65, spit: 0.2, call: 0.15, beaten: 'MISTER SPRINGLES IS BACK IN HIS BOX' } },
+    boss: { name: 'MISTER SPRINGLES', title: 'THE JACK IN THE BOX', hp: 7600, r: 3.1, blob: 0x6aa8ff, jump: 0.65, spit: 0.2, call: 0.15, beaten: 'MISTER SPRINGLES IS BACK IN HIS BOX' } },
   { key: 'bath', name: 'Bathroom', blurb: 'Slippery tiles, soap bars and a sea of bubbles.', safe: 'THE BATHROOM IS SAFE', hp: 1.4, music: 'toys', colour: '#7fd6f2',
-    boss: { name: 'ADMIRAL QUACKERS', title: 'CAPTAIN OF THE TUB', hp: 7400, r: 2.5, blob: 0xc8f0ff, jump: 0.3, spit: 0.5, call: 0.2, beaten: 'ADMIRAL QUACKERS HAS SUNK' } },
+    boss: { name: 'ADMIRAL QUACKERS', title: 'CAPTAIN OF THE TUB', hp: 8500, r: 3.4, blob: 0xc8f0ff, jump: 0.3, spit: 0.5, call: 0.2, beaten: 'ADMIRAL QUACKERS HAS SUNK' } },
   { key: 'cellar', name: 'Basement', blurb: 'Down the stairs, where the gummy king hides.', safe: 'THE WHOLE HOUSE IS SAFE', hp: 1.5, music: 'cellar', colour: '#6c6488',
-    boss: { name: 'KING DUSTBUNNY', title: 'LORD OF THE CELLAR', hp: 8400, r: 2.6, blob: 0x9a94a6, jump: 0.35, spit: 0.3, call: 0.35, beaten: 'KING DUSTBUNNY HAS BEEN HOOVERED UP' } },
+    boss: { name: 'KING DUSTBUNNY', title: 'LORD OF THE CELLAR', hp: 9650, r: 3.5, blob: 0x9a94a6, jump: 0.35, spit: 0.3, call: 0.35, beaten: 'KING DUSTBUNNY HAS BEEN HOOVERED UP' } },
 ];
 export const areaIndex = (k: AreaKey) => AREAS.findIndex(a => a.key === k);
 
