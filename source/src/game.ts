@@ -11,14 +11,17 @@ import { makeBoss } from './render/bosses';
 import { Fx, Pool } from './render/fx';
 import { toon, ownToon, outline } from './render/toon';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { chickenGeo, spoonGeo, cushionGeo, windupGeo, truckGeo } from './render/wacky';
 import type { Input } from './input';
 import type { Audio } from './audio/audio';
 
 export type Phase = 'menu' | 'play' | 'levelup' | 'paused' | 'over' | 'won';
 
 interface Enemy { kind: Kind; x: number; z: number; y: number; vx: number; vz: number; hp: number; max: number; r: number; yaw: number; t: number; flash: number; spawn: number; cd: number; acorn: number; dead: boolean; kx: number; kz: number;
-  /** 0.6.0 hit reactions: a spin from the hit, a stagger (big ones), chilli burn */ spin: number; spinV: number; stun: number; burn: number; burnD: number; burnT: number }
-interface Shot { kind: GunId | 'spit' | 'blob' | 'duck'; age?: number; x: number; y: number; z: number; vx: number; vz: number; vy: number; dmg: number; life: number; r: number; pierce: number; hits: Enemy[]; foe: boolean; blast: number; s: number }
+  /** 0.6.0 hit reactions: a spin from the hit, a stagger (big ones), chilli burn */ spin: number; spinV: number; stun: number; burn: number; burnD: number; burnT: number;
+  /** 0.8.0: scared by a stink cloud (seconds left); thrown in the air by a whoopee cushion */ fear: number; air: number; airV: number }
+interface Shot { kind: GunId | 'spit' | 'blob' | 'duck'; age?: number; x: number; y: number; z: number; vx: number; vz: number; vy: number; dmg: number; life: number; r: number; pierce: number; hits: Enemy[]; foe: boolean; blast: number; s: number;
+  /** 0.8.0 toys: spoon curl + outward time + coming back, base speed, kids/boss already hit, a short no-hit gap */ curl?: number; out?: number; back?: boolean; base?: number; kh?: Kid[]; bossHit?: boolean; cool?: number }
 /** 0.7.0 boss fights: floor markings before attacks, things dropped onto them, room hazards, clones of the boss */
 interface Drop { kind: 'pot' | 'apple' | 'cherry' | 'block'; sx: number; sz: number; arc: boolean; s: number; c: number }
 interface Tele { kind: 'circle' | 'line'; x: number; z: number; r: number; x2: number; z2: number; t: number; max: number; fire?: () => void; follow?: boolean; col?: number; drop?: Drop }
@@ -119,6 +122,14 @@ export class Game {
   private hpBg: Pool; private hpFg: Pool; private streaks: Pool; private boltPool: Pool;
   private pickRing: THREE.Group;
   private zapAgain: { t: number; lv: number }[] = [];
+  // 0.8.0 wacky weapons: whoopee cushions on the floor, clockwork mice and the cheese truck, stink clouds, the sunbeam
+  private mines: { x: number; z: number; t: number; yaw: number }[] = [];
+  private walkers: { x: number; z: number; yaw: number; t: number; truck: boolean; hits: Enemy[]; kh: Kid[]; bossHit: boolean; life: number }[] = [];
+  private stinks: { x: number; z: number; t: number; r: number }[] = [];
+  private scorches: { x: number; z: number; t: number }[] = [];
+  private sun = { x: 0, z: 0, on: false, k: 0, snd: 0, burn: 0 };
+  private windN = 0;
+  private minePool!: Pool; private walkerPool!: Pool; private truckPool!: Pool; private scorchPool!: Pool; private beam!: THREE.Mesh; private sunSpot = new THREE.Group();
   // 0.7.0 boss fights
   bossPhase = 1; private bossLast = ''; private bossN = 0; private bossDx = 0; private bossDz = 0; private bossLen = 0; private bossRun = 0;
   private bossWin = 0; private bossHide = false; private bossSpin = 0; private bossTip = 0; private bossLance = 0; bossShield = 0; private bossShieldMax = 1;
@@ -169,6 +180,8 @@ export class Game {
       chilli: new Pool(sphere, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }), 260, g),
       champ: new Pool(corkG, toon(0xd9a36a), 12, g, 0.02),
       duck: new Pool(duckGeo(), toon(0xffd23a), 40, g, 0.03),
+      chicken: new Pool(chickenGeo(), toon(0xffffff, { vertexColors: true }), 40, g, 0.02),
+      spoon: new Pool(spoonGeo(), toon(0xffffff, { vertexColors: true }), 16, g, 0.02),
     };
     this.beakPool = new Pool(new THREE.ConeGeometry(0.09, 0.22, 8).rotateX(Math.PI / 2).translate(0, 0.36, 0.5), toon(0xff8a2a), 40, g);
     this.shotPools.chilli.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(260 * 3).fill(1), 3);
@@ -199,6 +212,7 @@ export class Game {
     const markG = new THREE.RingGeometry(0.75, 1, 40); markG.rotateX(-Math.PI / 2);
     this.markerPool = new Pool(markG, new THREE.MeshBasicMaterial({ color: 0xff4f6b, transparent: true, opacity: 0.6, depthWrite: false }), 64, g);
     this.buildFightBits(g, sphere, bubbleMat);
+    this.buildWacky(g);
     this.bossRing = new THREE.Mesh(new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff2a55, transparent: true, opacity: 0.4, depthWrite: false }));
     const edge = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false })); edge.position.y = 0.01; this.bossRing.add(edge);
     this.bossRing.visible = false; g.add(this.bossRing);
@@ -349,7 +363,8 @@ export class Game {
     this.hp = this.maxHp = 100; this.inv = 0; this.hurtT = 0; this.roll = -1; this.rollCd = 0;
     this.xp = 0; this.level = 1; this.need = 6; this.pendingLevels = 0;
     this.guns = [{ id: 'cork', lv: 1, cd: 0.3, ammo: magOf('cork', 1), rl: 0 }]; this.perks = {};
-    this.held = 'cork'; this.holdT = 0; this.swapT = -1; this.reloadT = -1; this.bolts = []; this.callQ = []; this.zapAgain = []; this.hero.setGun?.('cork');
+    this.held = 'cork'; this.holdT = 0; this.swapT = -1; this.reloadT = -1; this.bolts = []; this.callQ = []; this.zapAgain = [];
+    this.mines = []; this.walkers = []; this.stinks = []; this.scorches = []; this.sun.on = false; this.sun.k = 0; this.windN = 0; this.hero.setGun?.('cork');
     this.kills = 0; this.time = 0;
     this.enemies = []; this.shots = []; this.crumbs = [];
     this.wave = 0; this.queue = []; this.breather = 1.2; this.bossOn = false; this.boss.root.visible = false; this.hooks.bossBar(false, 0);
@@ -517,6 +532,7 @@ export class Game {
 
     this.updateGuns(dt);
     this.updateShots(dt);
+    this.updateWacky(dt);
     this.updateEnemies(dt);
     if (this.bossOn) this.updateBoss(dt);
     this.updateCrumbs(dt);
@@ -575,7 +591,7 @@ export class Game {
     for (let i = this.zapAgain.length - 1; i >= 0; i--) { const z = this.zapAgain[i]; z.t -= dt; if (z.t <= 0) { this.zapAgain.splice(i, 1); const t = this.nearest(this.px, this.pz, GUNS.zap.range, true); if (t) this.zap(t, z.lv); } }
     for (const g of this.guns) {
       const G = GUNS[g.id], L = g.lv;
-      if (g.id === 'acorn') continue;
+      if (g.id === 'acorn' || g.id === 'cushion' || g.id === 'windup') continue;
       // reloading: no shots till the magazine is full again
       if (g.rl > 0) { g.rl -= dt * this.rateMult; if (g.rl <= 0) { g.rl = 0; g.ammo = magOf(g.id, L); } continue; }
       g.cd -= dt * this.rateMult * 1.12;
@@ -583,7 +599,7 @@ export class Game {
       let rate = G.rate;
       if (g.id === 'cork' && L >= 4) rate *= 1.3;
       if (g.id === 'pea' && L >= 2) rate *= 1.25;
-      const range = G.range + (g.id === 'seed' && L >= 4 ? 3 : 0) + (g.id === 'chilli' && L >= 4 ? G.range * 0.25 : 0);
+      const range = G.range + (g.id === 'seed' && L >= 4 ? 3 : 0) + (g.id === 'chilli' && L >= 4 ? G.range * 0.25 : 0) + (g.id === 'spoon' && L >= 4 ? 3 : 0);
       const t = this.nearest(this.px, this.pz, range, true);
       if (!t) { g.cd = 0.05; continue; }
       g.cd += 1 / rate;
@@ -642,6 +658,32 @@ export class Game {
           this.pvx -= Math.sin(this.facing) * 7; this.pvz -= Math.cos(this.facing) * 7;
           break;
         }
+        case 'chicken': {
+          // a rubber chicken that bounces from critter to critter
+          const n = L >= 4 ? 2 : 1, dmg = G.dmg * (L >= 3 ? 1.3 : 1), b = 3 + (L >= 2 ? 1 : 0);
+          for (let i = 0; i < n; i++) this.shoot('chicken', ang + (n > 1 ? (i - 0.5) * 0.45 : 0), dmg, G.speed, range + 3, { r: 0.4, s: 1, pierce: b, y: 0.9, vy: 3.5, age: 0, base: G.speed });
+          this.audio.play('squawk', 0.35, rand(1.15, 1.4));
+          break;
+        }
+        case 'spoon': {
+          // a wooden spoon that curls out and comes back, hitting on the way out and on the way home
+          const n = L >= 5 ? 2 : 1, dmg = G.dmg * (L >= 2 ? 1.3 : 1), sp = G.speed * (L >= 4 ? 1.25 : 1), out = range / sp * 0.85;
+          for (let i = 0; i < n; i++) {
+            const c = (n > 1 ? (i === 0 ? 1 : -1) : (Math.random() < 0.5 ? 1 : -1)) * 1.6;
+            this.shoot('spoon', ang - c * out * 0.5, dmg, sp, 99, { r: L >= 3 ? 0.65 : 0.5, s: L >= 3 ? 1.35 : 1, pierce: 99, y: 0.8, age: 0, curl: c, out, base: sp });
+          }
+          this.audio.play('whirl', 0.5, rand(0.9, 1.1));
+          break;
+        }
+        case 'glass': {
+          // the sunbeam burns whatever sits under its spot (the spot itself moves in updateWacky)
+          const S = this.sun; if (!S.on) break;
+          const dmg = G.dmg * (L >= 2 ? 1.3 : 1) * (L >= 5 ? 1.4 : 1) * this.dmgMult, R = L >= 3 ? 1.3 : 0.9;
+          for (const e of this.enemies) if (!e.dead && e.spawn >= 1 && Math.hypot(e.x - S.x, e.z - S.z) < R + e.r * 0.6) { this.damage(e, dmg, 0, 0); if (Math.random() < 0.3) this.fx.puff(e.x, e.y + e.r * 1.5, e.z, 0.12, 0x9a8a7a, 0.4, 0.8); }
+          for (const k of this.kids) if (!k.dead && Math.hypot(k.x - S.x, k.z - S.z) < R + k.r) this.hitKid(k, dmg);
+          if (this.bossOn && this.bossHp > 0 && !this.bossHide && Math.hypot(this.bossX - S.x, this.bossZ - S.z) < this.bossR * this.bossScale() + R) this.hitBoss(dmg, S.x, 1, S.z);
+          break;
+        }
       }
       if (g.id === 'rocket') { this.pvx -= Math.sin(this.facing) * 4; this.pvz -= Math.cos(this.facing) * 4; }
       // every shot uses one from the magazine; empty means a reload
@@ -667,6 +709,9 @@ export class Game {
         case 'rocket': this.fx.puff(mx, my, mz, 0.4, 0xffd08a, 0.3, 0.3); this.fx.puff(this.px - fx * 0.5, my + 0.1, this.pz - fz * 0.5, 0.45, 0xe8e4dc, 0.5, 0.6); this.kick(0.16); this.camShake = Math.min(0.5, this.camShake + 0.05); break;
         case 'chilli': if (Math.random() < 0.5) this.fx.puff(mx, my, mz, 0.12, 0xffb03a, 0.12, 0.1); this.kick(0.008); break;
         case 'zap': this.fx.sparkle(mx, my, mz, 4, 0.25, [0xfff27a, 0xbff6ff, 0xffffff]); this.kick(0.04); break;
+        case 'chicken': this.feathers(mx, my, mz, 2); this.fx.puff(mx, my, mz, 0.16, 0xfff6ea, 0.2, 0.2); this.kick(0.06); break;
+        case 'spoon': this.fx.puff(mx, my, mz, 0.12, 0xfff2d8, 0.18, 0.1); this.kick(0.05); break;
+        case 'glass': if (Math.random() < 0.3) this.fx.sparkle(mx, my, mz, 1, 0.1, [0xfff6c0, 0xffffff]); break;
         case 'champ': this.poof(mx + fx * 0.3, my, mz + fz * 0.3, 0.7, 0xfff8e8); for (let i = 0; i < 6; i++) this.fx.puff(mx + fx * rand(0.2, 1.2), my + rand(-0.1, 0.2), mz + fz * rand(0.2, 1.2), rand(0.12, 0.22), 0xfffbe8, 0.5, 0.6); this.kick(0.26); this.camShake = Math.min(0.5, this.camShake + 0.1); this.hitStop = Math.max(this.hitStop, 0.03); break;
       }
     }
@@ -715,6 +760,287 @@ export class Game {
     const g = this.guns.find(x => x.id === 'acorn'); if (!g) return null;
     const L = g.lv;
     return { n: 2 + (L >= 2 ? 1 : 0) + (L >= 4 ? 1 : 0) + (L >= 5 ? 1 : 0), r: 2.2 + (L >= 5 ? 0.8 : 0), spin: 3.2 * (L >= 4 ? 1.35 : 1) * this.rateMult, dmg: GUNS.acorn.dmg * (L >= 3 ? 1.3 : 1) * this.dmgMult };
+  }
+
+  // ------------------------------------------------------------------ 0.8.0 wacky weapons
+
+  private buildWacky(g: THREE.Object3D): void {
+    const vc = toon(0xffffff, { vertexColors: true });
+    this.minePool = new Pool(cushionGeo(), vc, 8, g, 0.02);
+    this.walkerPool = new Pool(windupGeo(), vc, 8, g, 0.02);
+    this.truckPool = new Pool(truckGeo(), vc, 2, g, 0.04);
+    this.scorchPool = new Pool(new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }), 90, g);
+    this.scorchPool.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(90 * 3).fill(1), 3);
+    this.scorchPool.mesh.renderOrder = 1;
+    // the sunbeam: a soft cone of light from the lens down to a white-hot spot on the floor
+    const add = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide } as const;
+    const bg = new THREE.CylinderGeometry(0.11, 0.035, 1, 16, 1, true).translate(0, -0.5, 0);
+    this.beam = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: 0xfff0a0, opacity: 0.35, ...add }));
+    this.beam.renderOrder = 5; this.beam.visible = false; g.add(this.beam);
+    const spot = new THREE.Mesh(new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffe27a, opacity: 0.55, ...add }));
+    const core = new THREE.Mesh(new THREE.CircleGeometry(0.4, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, opacity: 0.9, ...add }));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff9a2a, opacity: 0.8, ...add }));
+    core.position.y = ring.position.y = 0.005;
+    this.sunSpot.add(spot, core, ring); this.sunSpot.visible = false; this.sunSpot.renderOrder = 5; g.add(this.sunSpot);
+  }
+
+  /** A few floaty feathers (the rubber chicken). */
+  private feathers(x: number, y: number, z: number, n: number): void {
+    const cs = [0xffffff, 0xfff4c0, 0xffd23a];
+    for (let i = 0; i < n; i++) this.fx.puff(x + rand(-0.3, 0.3), y + rand(-0.1, 0.3), z + rand(-0.3, 0.3), rand(0.07, 0.13), cs[i % 3], rand(0.5, 0.9), 0.15);
+  }
+
+  /** The rubber chicken bounces critter to critter; the spoon curls out and comes back to Biscuit. */
+  private toyShot(s: Shot, dt: number, near: Enemy[]): void {
+    s.age = (s.age ?? 0) + dt; s.cool = Math.max(0, (s.cool ?? 0) - dt);
+    if (s.kind === 'chicken') {
+      s.vy -= 22 * dt; s.x += s.vx * dt; s.z += s.vz * dt; s.y += s.vy * dt;
+      if (s.y < 0.45) { s.y = 0.45; s.vy = Math.abs(s.vy) * 0.5 + 2.5; if (Math.random() < 0.5) this.fx.puff(s.x, 0.2, s.z, 0.15, 0xfff6ea, 0.25, 0.1); }
+    } else {
+      if (!s.back && s.age > (s.out ?? 0.6)) { s.back = true; s.hits = []; s.kh = []; s.bossHit = false; }
+      if (!s.back) {
+        const a = (s.curl ?? 0) * dt, c = Math.cos(a), n = Math.sin(a), vx = s.vx * c + s.vz * n;
+        s.vz = -s.vx * n + s.vz * c; s.vx = vx;
+      } else {
+        const dx = this.px - s.x, dz = this.pz - s.z, d = Math.hypot(dx, dz) || 1, want = (s.base ?? 15) * 1.15, k = Math.min(1, dt * 6);
+        s.vx += (dx / d * want - s.vx) * k; s.vz += (dz / d * want - s.vz) * k;
+        if (d < 0.9) { s.life = 0; this.fx.sparkle(this.px, 0.9, this.pz, 3, 0.3, [0xffe8b0, 0xffffff]); return; }
+      }
+      s.x += s.vx * dt; s.z += s.vz * dt;
+      if (Math.random() < dt * 14) this.fx.puff(s.x, s.y, s.z, 0.1, 0xfff2d8, 0.15, 0.02);
+    }
+    if (s.cool > 0) return;
+    let hit: { x: number; z: number; e?: Enemy; k?: Kid; boss?: boolean } | null = null;
+    for (const e of this.near(s.x, s.z, near)) {
+      if (e.dead || e.spawn < 1 || s.hits.includes(e)) continue;
+      if (Math.hypot(e.x - s.x, e.z - s.z) < e.r + s.r && Math.abs(s.y - (e.y + e.r)) < e.r + 0.7) { hit = { x: e.x, z: e.z, e }; break; }
+    }
+    if (!hit) for (const k of this.kids) if (!k.dead && !(s.kh ?? []).includes(k) && Math.hypot(k.x - s.x, k.z - s.z) < k.r + s.r) { hit = { x: k.x, z: k.z, k }; break; }
+    if (!hit && !s.bossHit && this.bossOn && this.bossHp > 0 && !this.bossHide && Math.hypot(this.bossX - s.x, this.bossZ - s.z) < this.bossR * this.bossScale() + s.r) hit = { x: this.bossX, z: this.bossZ, boss: true };
+    if (!hit) return;
+    const sp = Math.hypot(s.vx, s.vz) || 1, push = s.kind === 'spoon' ? 2.5 : 1.6;
+    if (hit.e) { this.damage(hit.e, s.dmg, s.vx / sp * push, s.vz / sp * push); s.hits.push(hit.e); }
+    else if (hit.k) { this.hitKid(hit.k, s.dmg); (s.kh ??= []).push(hit.k); }
+    else { this.hitBoss(s.dmg, s.x, s.y + 0.6, s.z); s.bossHit = true; }
+    if (s.kind === 'spoon') { this.audio.play('bonk', 0.4, rand(1.2, 1.5)); return; }
+    // the chicken: a squawk, a burst of feathers, then off to the next critter
+    this.audio.play('squawk', 0.45, rand(0.9, 1.25));
+    this.feathers(s.x, s.y, s.z, 4);
+    s.cool = 0.12;
+    if (s.pierce-- <= 0) { this.chickenEnd(s); s.life = 0; return; }
+    let best: Enemy | null = null, bd = 7.5;
+    for (const e of this.enemies) { if (e.dead || e.spawn < 1 || s.hits.includes(e)) continue; const d = Math.hypot(e.x - s.x, e.z - s.z); if (d < bd) { bd = d; best = e; } }
+    const speed = s.base ?? 18;
+    if (best) { const d = bd || 1; s.vx = (best.x - s.x) / d * speed; s.vz = (best.z - s.z) / d * speed; s.vy = 4 + d * 0.5; s.life = Math.max(s.life, d / speed + 0.6); }
+    else if (hit.boss || hit.k) {
+      // off the boss: up in the air and back down onto it
+      const a = Math.atan2(s.x - hit.x, s.z - hit.z) + rand(-0.5, 0.5);
+      s.vx = Math.sin(a) * speed * 0.35; s.vz = Math.cos(a) * speed * 0.35; s.vy = 8; s.life = Math.max(s.life, 1.1); s.cool = 0.35;
+      if (hit.boss) this.later.push({ t: 0.35, fn: () => { s.bossHit = false; const d = Math.hypot(this.bossX - s.x, this.bossZ - s.z) || 1; s.vx = (this.bossX - s.x) / d * speed * 0.6; s.vz = (this.bossZ - s.z) / d * speed * 0.6; } });
+    }
+    else { this.chickenEnd(s); s.life = 0; }
+  }
+
+  /** The chicken's last bounce: a little poof, or at level 5 a feather burst that leaves critters dazed. */
+  private chickenEnd(s: Shot): void {
+    const g = this.guns.find(x => x.id === 'chicken');
+    if (g && g.lv >= 5) {
+      this.feathers(s.x, s.y, s.z, 14); this.poof(s.x, s.y, s.z, 0.9, 0xfffbe8);
+      this.fx.ring(s.x, s.z, 0.3, 2.5, 0xfff4c0, 0.35);
+      this.audio.play('squawk', 0.5, 0.75);
+      for (const e of this.enemies) if (!e.dead && e.spawn >= 1 && Math.hypot(e.x - s.x, e.z - s.z) < 2.5 + e.r) { e.stun = Math.max(e.stun, 0.9); e.spinV += 10; }
+    } else this.poof(s.x, s.y, s.z, 0.4, 0xfff6ea);
+  }
+
+  private updateWacky(dt: number): void {
+    const near: Enemy[] = [];
+    const cush = this.guns.find(g => g.id === 'cushion'), wind = this.guns.find(g => g.id === 'windup'), glass = this.guns.find(g => g.id === 'glass');
+    const bossUp = this.bossOn && this.bossHp > 0 && !this.bossHide;
+    // whoopee cushions: dropped behind Biscuit, armed after a moment, PFFT when stepped on
+    if (cush) {
+      const L = cush.lv, max = 4 + (L >= 4 ? 2 : 0);
+      cush.cd -= dt * this.rateMult * (L >= 4 ? 1.4 : 1);
+      if (cush.cd <= 0) {
+        if (this.mines.length < max && (this.enemies.some(e => !e.dead) || bossUp)) {
+          cush.cd = 1 / GUNS.cushion.rate;
+          const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
+          const m = { x: this.px - fx * 0.9 + rand(-0.3, 0.3), z: this.pz - fz * 0.9 + rand(-0.3, 0.3), t: 0, yaw: rand(0, TAU) };
+          this.mines.push(m); this.audio.play('bonk', 0.2, 0.6); this.fx.puff(m.x, 0.2, m.z, 0.25, 0xffd0e4, 0.3, 0.2);
+        } else cush.cd = 0.2;
+      }
+      const R = GUNS.cushion.range * (L >= 2 ? 1.3 : 1), dmg = GUNS.cushion.dmg * (L >= 3 ? 1.3 : 1) * this.dmgMult;
+      for (let i = this.mines.length - 1; i >= 0; i--) {
+        const m = this.mines[i]; m.t += dt;
+        if (m.t < 0.4) continue;
+        let go = false;
+        for (const e of this.near(m.x, m.z, near)) if (!e.dead && e.spawn >= 1 && e.y < 1.2 && Math.hypot(e.x - m.x, e.z - m.z) < e.r + 0.5) { go = true; break; }
+        if (!go) for (const k of this.kids) if (!k.dead && Math.hypot(k.x - m.x, k.z - m.z) < k.r + 0.4) { go = true; break; }
+        if (!go && bossUp && this.bossY < 1 && Math.hypot(this.bossX - m.x, this.bossZ - m.z) < this.bossR * this.bossScale() + 0.4) go = true;
+        if (!go) continue;
+        this.mines.splice(i, 1);
+        this.pffft(m.x, m.z, R, dmg, L >= 5);
+      }
+    }
+    for (let i = this.stinks.length - 1; i >= 0; i--) {
+      const S = this.stinks[i]; S.t -= dt;
+      if (S.t <= 0) { this.stinks.splice(i, 1); continue; }
+      if (Math.random() < dt * 9) { const a = rand(0, TAU), r = rand(0, S.r * 0.8); this.fx.puff(S.x + Math.cos(a) * r, rand(0.2, 0.7), S.z + Math.sin(a) * r, rand(0.25, 0.45), Math.random() < 0.5 ? 0xb8e86a : 0xd8f5a0, rand(0.6, 1), 0.3); }
+      for (const e of this.near(S.x, S.z, near)) if (!e.dead && Math.hypot(e.x - S.x, e.z - S.z) < S.r + e.r) e.fear = Math.max(e.fear, 1.4);
+    }
+    // clockwork mice: wound up and let go, they waddle to the nearest critter and pop like party poppers
+    if (wind) {
+      const L = wind.lv, max = 2 + (L >= 2 ? 1 : 0) + (L >= 4 ? 2 : 0);
+      const dmg = GUNS.windup.dmg * (L >= 3 ? 1.3 : 1) * this.dmgMult, sp = GUNS.windup.speed * (L >= 2 ? 1.2 : 1);
+      wind.cd -= dt * this.rateMult * (L >= 2 ? 1.25 : 1);
+      if (wind.cd <= 0) {
+        const t = this.nearest(this.px, this.pz, GUNS.windup.range, true);
+        if (t && this.walkers.filter(w => !w.truck).length < max) {
+          wind.cd = 1 / GUNS.windup.rate; this.windN++;
+          const ang = Math.atan2(t.x - this.px, t.z - this.pz);
+          if (L >= 5 && this.windN % 6 === 0 && !this.walkers.some(w => w.truck)) {
+            this.walkers.push({ x: this.px - Math.sin(ang) * 3, z: this.pz - Math.cos(ang) * 3, yaw: ang, t: 0, truck: true, hits: [], kh: [], bossHit: false, life: 3.4 });
+            this.audio.play('windup', 0.6, 0.7); this.audio.play('squawk', 0.55, 0.5);
+            this.hooks.callout?.('CHEESE TRUCK!', 'BEEP BEEP', '#ffd23a');
+          } else {
+            const n = L >= 4 ? 2 : 1;
+            for (let i = 0; i < n; i++) { const a = ang + (n > 1 ? (i - 0.5) * 0.9 : 0); this.walkers.push({ x: this.px + Math.sin(a) * 0.6, z: this.pz + Math.cos(a) * 0.6, yaw: a, t: 0, truck: false, hits: [], kh: [], bossHit: false, life: 7 }); }
+            this.audio.play('windup', 0.45, rand(0.95, 1.1));
+          }
+        } else wind.cd = 0.1;
+      }
+      for (let i = this.walkers.length - 1; i >= 0; i--) {
+        const w = this.walkers[i]; w.t += dt; w.life -= dt;
+        if (w.truck) {
+          // the cheese truck drives straight through, knocking everything flying
+          const fx = Math.sin(w.yaw), fz = Math.cos(w.yaw);
+          w.x += fx * 9 * dt; w.z += fz * 9 * dt;
+          for (const e of this.near(w.x, w.z, near)) {
+            if (e.dead || e.spawn < 1 || w.hits.includes(e) || Math.hypot(e.x - w.x, e.z - w.z) > e.r + 1.0) continue;
+            w.hits.push(e);
+            const side = Math.sign((e.x - w.x) * fz - (e.z - w.z) * fx) || 1;
+            this.damage(e, dmg * 3, fx * 6 + fz * side * 4, fz * 6 - fx * side * 4);
+            if (!e.dead && e.r < 1) e.airV = 8;
+            this.audio.play('bonk', 0.4, rand(0.7, 0.9));
+          }
+          for (const k of this.kids) if (!k.dead && !w.kh.includes(k) && Math.hypot(k.x - w.x, k.z - w.z) < k.r + 0.9) { w.kh.push(k); this.hitKid(k, dmg * 3); }
+          if (!w.bossHit && bossUp && Math.hypot(this.bossX - w.x, this.bossZ - w.z) < this.bossR * this.bossScale() + 1.2) {
+            w.bossHit = true; this.hitBoss(dmg * 4, w.x, 1.5, w.z); this.poof(w.x + fx, 1.2, w.z + fz, 1.1); this.camShake = Math.min(0.5, this.camShake + 0.12); this.audio.play('slam', 0.5, 1.2);
+          }
+          if (Math.random() < dt * 20) this.fx.puff(w.x - fx * 1.4 + rand(-0.6, 0.6), 0.25, w.z - fz * 1.4 + rand(-0.6, 0.6), rand(0.25, 0.4), 0xe8dcc4, 0.5, 0.3);
+          if (w.life <= 0) { this.walkers.splice(i, 1); this.poof(w.x, 0.8, w.z, 1.2, 0xffe27a); }
+          continue;
+        }
+        const t = this.nearest(w.x, w.z, 14);
+        if (t) w.yaw += Math.max(-7 * dt, Math.min(7 * dt, wrap(Math.atan2(t.x - w.x, t.z - w.z) - w.yaw)));
+        w.x += Math.sin(w.yaw) * sp * dt; w.z += Math.cos(w.yaw) * sp * dt;
+        const ld = Math.hypot(w.x, w.z); if (ld > ARENA_R) { w.x *= ARENA_R / ld; w.z *= ARENA_R / ld; }
+        let pop = w.life <= 0;
+        if (t && !pop) {
+          const reach = t.e ? t.e.r + 0.45 : t.k ? t.k.r + 0.3 : this.bossR * this.bossScale() + 0.3;
+          if (Math.hypot(t.x - w.x, t.z - w.z) < reach) pop = true;
+        }
+        if (pop) { this.walkers.splice(i, 1); this.mousePop(w.x, w.z, dmg); }
+        else if (Math.random() < dt * 6) this.fx.puff(w.x, 0.1, w.z, 0.1, 0xf2ead8, 0.3, 0.1);
+      }
+    }
+    // the magnifying glass: a sunbeam spot that slides toward the nearest critter, leaving a scorch trail
+    const S = this.sun;
+    if (glass) {
+      const L = glass.lv;
+      const t = glass.rl > 0 ? null : this.nearest(this.px, this.pz, GUNS.glass.range, true);
+      if (t) {
+        if (!S.on) { const a = Math.atan2(t.x - this.px, t.z - this.pz); S.x = this.px + Math.sin(a) * 1.2; S.z = this.pz + Math.cos(a) * 1.2; S.on = true; }
+        const dx = t.x - S.x, dz = t.z - S.z, d = Math.hypot(dx, dz), v = (L >= 5 ? 9 : 6) * dt;
+        if (d > v) { S.x += dx / d * v; S.z += dz / d * v; } else { S.x = t.x; S.z = t.z; }
+        const last = this.scorches[this.scorches.length - 1];
+        if (!last || Math.hypot(last.x - S.x, last.z - S.z) > 0.45) this.scorches.push({ x: S.x, z: S.z, t: 3.5 });
+        if (Math.random() < dt * 12) this.fx.puff(S.x + rand(-0.15, 0.15), 0.15, S.z + rand(-0.15, 0.15), rand(0.1, 0.18), 0xd8d0c4, rand(0.5, 0.8), 0.9);
+        if (Math.random() < dt * 6) this.fx.sparkle(S.x, 0.2, S.z, 1, 0.2, [0xfff2a0, 0xffb03a]);
+        S.snd -= dt; if (S.snd <= 0) { S.snd = 0.5; this.audio.play('sizzle', 0.35, rand(0.9, 1.1)); }
+      } else S.on = false;
+      if (L >= 4 && this.scorches.length) {
+        S.burn -= dt;
+        if (S.burn <= 0) {
+          S.burn = 0.4;
+          const bd = GUNS.glass.dmg * 0.8 * this.dmgMult;
+          for (const e of this.enemies) {
+            if (e.dead || e.spawn < 1 || KINDS[e.kind].fly) continue;
+            for (const c of this.scorches) if (Math.hypot(e.x - c.x, e.z - c.z) < 0.7 + e.r * 0.5) { this.damage(e, bd, 0, 0, true); break; }
+          }
+        }
+      }
+    } else S.on = false;
+    S.k += ((S.on ? 1 : 0) - S.k) * Math.min(1, dt * 10);
+    for (let i = this.scorches.length - 1; i >= 0; i--) { this.scorches[i].t -= dt; if (this.scorches[i].t <= 0) this.scorches.splice(i, 1); }
+  }
+
+  /** A whoopee cushion goes off: a green PFFT cloud that throws critters in the air. */
+  private pffft(x: number, z: number, R: number, dmg: number, stink: boolean): void {
+    for (const e of this.enemies) {
+      if (e.dead || e.spawn < 1) continue;
+      const d = Math.hypot(e.x - x, e.z - z); if (d > R + e.r) continue;
+      const dd = d || 1;
+      this.damage(e, dmg * (1 - d / (R + e.r) * 0.4), (e.x - x) / dd * 7, (e.z - z) / dd * 7);
+      if (!e.dead && e.r < 1) e.airV = 7 + rand(0, 2);
+    }
+    for (const k of this.kids) if (!k.dead && Math.hypot(k.x - x, k.z - z) < R + k.r) this.hitKid(k, dmg);
+    if (this.bossOn && this.bossHp > 0 && !this.bossHide && Math.hypot(this.bossX - x, this.bossZ - z) < this.bossR * this.bossScale() + R) this.hitBoss(dmg * 1.2, x, 1, z);
+    const cs = [0xb8e86a, 0xd8f5a0, 0x9ad04a];
+    this.fx.ring(x, z, 0.3, R, 0xb8e86a, 0.35);
+    for (let i = 0; i < 10; i++) this.fx.puff(x + rand(-1, 1) * R * 0.5, rand(0.3, 0.9), z + rand(-1, 1) * R * 0.5, rand(0.25, 0.45), cs[i % 3], rand(0.5, 0.9), rand(0.4, 1));
+    this.poof(x, 0.5, z, R * 0.35, 0xd8f5a0);
+    this.fx.hitStars(x, 0.8, z, 4, 1.1);
+    this.audio.play('pffft', 0.65, rand(0.9, 1.15));
+    this.camShake = Math.min(0.5, this.camShake + 0.05); this.input.rumble(0.3, 0.2, 90);
+    if (stink) this.stinks.push({ x, z, t: 2.5, r: R });
+  }
+
+  /** A clockwork mouse pops like a party popper. */
+  private mousePop(x: number, z: number, dmg: number): void {
+    const R = 1.8;
+    for (const e of this.enemies) {
+      if (e.dead || e.spawn < 1) continue;
+      const d = Math.hypot(e.x - x, e.z - z); if (d > R + e.r) continue;
+      const dd = d || 1; this.damage(e, dmg, (e.x - x) / dd * 4, (e.z - z) / dd * 4);
+    }
+    for (const k of this.kids) if (!k.dead && Math.hypot(k.x - x, k.z - z) < R + k.r) this.hitKid(k, dmg);
+    if (this.bossOn && this.bossHp > 0 && !this.bossHide && Math.hypot(this.bossX - x, this.bossZ - z) < this.bossR * this.bossScale() + R) this.hitBoss(dmg, x, 1, z);
+    this.fx.sprinkle(x, 0.6, z, 16, 1.2);
+    this.fx.sparkle(x, 0.8, z, 8, 0.8, [0xff6b9a, 0xffd23a, 0x5ab4ff, 0x7bd45a, 0xffffff]);
+    this.fx.puff(x, 0.5, z, 0.4, 0xfff6ea, 0.3, 0.4);
+    this.fx.hitStars(x, 0.7, z, 3, 1);
+    this.audio.play('pop', 0.6, 1.25);
+  }
+
+  private drawWacky(): void {
+    const q = new THREE.Euler(), t = this.time, sv = new THREE.Vector3();
+    const mp = this.minePool; mp.begin();
+    for (const m of this.mines) { const k = Math.min(1, m.t / 0.4), b = 1 + Math.sin(t * 5 + m.yaw) * 0.04; mp.add(m.x, 0, m.z, sv.set(b, Math.max(0.05, k) * b, b), q.set(0, m.yaw, 0)); }
+    mp.end();
+    const wp = this.walkerPool, tp = this.truckPool; wp.begin(); tp.begin();
+    for (const w of this.walkers) {
+      if (w.truck) tp.add(w.x, Math.abs(Math.sin(w.t * 18)) * 0.06, w.z, 0.8, q.set(0, w.yaw, Math.sin(w.t * 13) * 0.03));
+      else wp.add(w.x, Math.abs(Math.sin(w.t * 22)) * 0.07, w.z, 1.1, q.set(0, w.yaw, Math.sin(w.t * 22) * 0.12));
+    }
+    wp.end(); tp.end();
+    const sp = this.scorchPool; sp.begin();
+    const hot = (this.guns.find(g => g.id === 'glass')?.lv ?? 0) >= 4;
+    for (const c of this.scorches) { const k = Math.min(1, c.t / 1.2); sp.add(c.x, 0.04, c.z, 0.55 * (0.4 + 0.6 * k), undefined, hot && c.t > 2.4 ? 0x8a3a12 : 0x3a2418); }
+    sp.end();
+    // the sunbeam and its spot
+    const S = this.sun, on = S.k > 0.02 && this.phase !== 'menu';
+    this.beam.visible = this.sunSpot.visible = on;
+    if (on) {
+      const R = (this.guns.find(g => g.id === 'glass')?.lv ?? 1) >= 3 ? 1.3 : 0.9;
+      this.sunSpot.position.set(S.x, 0.06, S.z);
+      this.sunSpot.scale.setScalar(R * S.k * (1 + Math.sin(t * 30) * 0.06));
+      const from = this.held === 'glass' && this.swapT < 0 ? this.hero.muzzle.getWorldPosition(v3) : v3.set(this.px, 1.3, this.pz);
+      const dir = sv.set(S.x - from.x, 0.08 - from.y, S.z - from.z), len = dir.length();
+      this.beam.position.copy(from);
+      this.beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir.divideScalar(len || 1));
+      this.beam.scale.set(1 + R * 0.4, len, 1 + R * 0.4);
+      (this.beam.material as THREE.MeshBasicMaterial).opacity = 0.35 * S.k * (0.85 + Math.sin(t * 40) * 0.15);
+    }
   }
 
   // ------------------------------------------------------------------ shots
@@ -766,6 +1092,7 @@ export class Game {
     const near: Enemy[] = [];
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i];
+      if (s.kind === 'chicken' || s.kind === 'spoon') { s.life -= dt; this.toyShot(s, dt, near); if (s.life <= 0) this.shots.splice(i, 1); continue; }
       s.life -= dt;
       s.x += s.vx * dt; s.z += s.vz * dt; s.y += s.vy * dt;
       if (s.age !== undefined) { s.age += dt; if (s.kind === 'chilli') { s.vx *= Math.exp(-dt * 1.5); s.vz *= Math.exp(-dt * 1.5); s.r = 0.3 + s.age * 0.9; } }
@@ -852,7 +1179,7 @@ export class Game {
     }
     const hp = K.hp * this.A.hp * (1 + (this.wave - 1) * 0.12);
     Game.see(kind);
-    this.enemies.push({ kind, x: x!, z: z!, y: 0, vx: 0, vz: 0, hp, max: hp, r: K.r, yaw: 0, t: Math.random() * 10, flash: 0, spawn: 0, cd: rand(1.5, 3), acorn: 0, dead: false, kx: 0, kz: 0, spin: 0, spinV: 0, stun: 0, burn: 0, burnD: 0, burnT: 0 });
+    this.enemies.push({ kind, x: x!, z: z!, y: 0, vx: 0, vz: 0, hp, max: hp, r: K.r, yaw: 0, t: Math.random() * 10, flash: 0, spawn: 0, cd: rand(1.5, 3), acorn: 0, dead: false, kx: 0, kz: 0, spin: 0, spinV: 0, stun: 0, burn: 0, burnD: 0, burnT: 0, fear: 0, air: 0, airV: 0 });
     this.fx.puff(x!, 0.3, z!, K.r * 1.2, 0xfff6ea, 0.4, 0.4);
   }
 
@@ -897,6 +1224,12 @@ export class Game {
           e.flash = 0.4;
         }
       }
+      // 0.8.0: scared off by a stink cloud; steering round the magnifying glass's scorch marks
+      if (e.fear > 0) { e.fear -= dt; mx = -dx; mz = -dz; sp *= 0.75; if (Math.random() < dt * 3) this.fx.puff(e.x, e.y + e.r * 1.6, e.z, 0.14, 0xb8e86a, 0.5, 0.5); }
+      if (this.scorches.length && !K.fly) for (const c of this.scorches) {
+        const ox = e.x - c.x, oz = e.z - c.z, od = Math.hypot(ox, oz), keep = 1.2 + e.r;
+        if (od < keep && od > 1e-3) { const k = (keep - od) * 2.2; mx += ox / od * k; mz += oz / od * k; }
+      }
       // keep apart from neighbours
       let sx = 0, sz = 0;
       for (const o of this.near(e.x, e.z, near)) {
@@ -915,6 +1248,7 @@ export class Game {
       const ld = Math.hypot(e.x, e.z); if (ld > ARENA_R + 2) { e.x *= (ARENA_R + 2) / ld; e.z *= (ARENA_R + 2) / ld; }
       e.yaw = Math.atan2(dx, dz);
       e.y = K.fly ? K.fly + Math.sin(e.t * 4) * 0.2 : (e.kind === 'gummy' || e.kind === 'mini' ? Math.abs(Math.sin(e.t * 5)) * 0.35 : 0);
+      if (e.airV !== 0 || e.air > 0) { e.airV -= 26 * dt; e.air += e.airV * dt; if (e.air <= 0) { e.air = 0; e.airV = 0; } e.y += e.air; }
       // touch damage
       if (d < e.r + 0.4 && e.y < 1.6) this.hurt(K.dmg);
       // acorns
@@ -1753,6 +2087,8 @@ export class Game {
       else if (s.kind === 'pea') pool.add(s.x, s.y, s.z, s.s);
       else if (s.kind === 'duck') { const e = q.set(0, ang, Math.sin(this.time * 14 + s.x) * 0.2); const y = s.y + Math.abs(Math.sin(this.time * 9 + s.z)) * 0.12; pool.add(s.x, y, s.z, 0.8, e); this.beakPool.add(s.x, y, s.z, 0.8, e); }
       else if (s.kind === 'bubble') pool.add(s.x, s.y + Math.sin(s.life * 10) * 0.08, s.z, s.s * (1 + Math.sin(s.life * 14) * 0.05));
+      else if (s.kind === 'chicken') pool.add(s.x, s.y, s.z, s.s, q.set((s.age ?? 0) * 9, ang, Math.sin((s.age ?? 0) * 17) * 0.5));
+      else if (s.kind === 'spoon') pool.add(s.x, s.y, s.z, s.s, q.set(0, (s.age ?? 0) * 24, 0));
       else pool.add(s.x, s.y, s.z, s.s);
     }
     for (const p of Object.values(this.shotPools)) p.end();
@@ -1768,7 +2104,7 @@ export class Game {
     const st = this.streaks; st.begin();
     const sv = new THREE.Vector3(), sq = new THREE.Quaternion(), fwd = new THREE.Vector3(0, 0, 1);
     for (const s of this.shots) {
-      if (s.foe || s.kind === 'chilli' || s.kind === 'bubble') continue;
+      if (s.foe || s.kind === 'chilli' || s.kind === 'bubble' || s.kind === 'chicken' || s.kind === 'spoon') continue;
       const sp = Math.hypot(s.vx, s.vz); if (sp < 1) continue;
       const len = Math.min(s.kind === 'champ' ? 2.6 : 1.3, sp * 0.045), w = s.kind === 'champ' ? 0.22 : s.kind === 'rocket' ? 0.12 : s.kind === 'pea' ? 0.05 : 0.07;
       sq.setFromUnitVectors(fwd, sv.set(s.vx / sp, 0, s.vz / sp));
@@ -1817,6 +2153,7 @@ export class Game {
     const ac = this.acorns();
     if (ac && this.phase !== 'menu') for (let i = 0; i < ac.n; i++) { const a = this.time * ac.spin + i / ac.n * TAU; ap.add(this.px + Math.cos(a) * ac.r, 0.7 + Math.sin(a * 2) * 0.1, this.pz + Math.sin(a) * ac.r, 1, q.set(0, -a, 0.5)); }
     ap.end();
+    this.drawWacky();
     // where the boss's lobbed blobs will land (B8): a small red ring under each, closing in
     const mp = this.markerPool; mp.begin();
     for (const s of this.shots) if (s.foe && s.kind === 'blob') {

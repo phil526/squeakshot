@@ -19,6 +19,9 @@ PICK={
  'lose':('lose_4',0.65,0.3,2.4), 'bonk':('bonk_2',0.45,0.05,0.3), 'card':('card_3',0.6,0.05,0.35),
  # 0.6.0: the three new guns
  'zap':('zap_4',0.45,0.05,0.45), 'squirt':('squirt_1',0.35,0.05,0.3), 'champ':('champ_3',0.75,0.12,0.9),
+ # 0.8.0: the five wacky weapons
+ 'squawk':('squawk_3',0.5,0.06,0.6), 'pffft':('pffft_2',0.75,0.12,1.2), 'whirl':('whirl_3',0.4,0.1,0.9),
+ 'windup':('windup_1',0.4,0.05,0.9), 'sizzle':('sizzle_2',0.3,0.05,0.6),
 }
 src,dst=sys.argv[1],sys.argv[2]; os.makedirs(dst,exist_ok=True)
 only=sys.argv[3].split(',') if len(sys.argv)>3 else None

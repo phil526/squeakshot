@@ -106,6 +106,40 @@ export function makeGun(id: GunId): GunModel {
       muzzle.position.set(0, 0, 0.55);
       break;
     }
+    case 'chicken': {
+      // a sky-blue launcher tube with a rubber chicken's head and floppy red comb poking out of the front
+      G.add(mesh(tube(0.07, 0.08, 0.36), 0x5ab4ff, [0, 0, 0.1], ALONG));
+      G.add(mesh(new THREE.TorusGeometry(0.08, 0.018, 6, 18), 0xffffff, [0, 0, 0.28]));
+      G.add(mesh(sphere, 0xffd23a, [0, 0.02, 0.33], [0, 0, 0], [0.06, 0.07, 0.06]));
+      G.add(mesh(new THREE.ConeGeometry(0.025, 0.07, 8), 0xff9a2a, [0, 0.01, 0.4], [Math.PI / 2, 0, 0]));
+      for (let i = 0; i < 3; i++) G.add(mesh(sphere, 0xe8321e, [0, 0.09 + (i === 1 ? 0.012 : 0), 0.3 + i * 0.025], [0, 0, 0], 0.02, false));
+      for (const x of [-0.03, 0.03]) G.add(mesh(sphere, 0x2a1a12, [x, 0.04, 0.38], [0, 0, 0], 0.009, false));
+      G.add(mesh(sphere, 0xfff4dc, [0, 0, -0.1], [0, 0, 0], [0.075, 0.075, 0.04]));
+      grip(0x5ab4ff);
+      muzzle.position.set(0, 0.02, 0.42);
+      break;
+    }
+    case 'spoon': {
+      // a big wooden spoon held like a club, ready to fling
+      G.add(mesh(tube(0.022, 0.018, 0.34), 0xd9a36a, [0, 0, 0.12], ALONG));
+      const bowl = mesh(sphere, 0xc98f58, [0, 0.0, 0.36], [0, 0, 0], [0.075, 0.025, 0.11]); G.add(bowl);
+      G.add(mesh(sphere, 0xb07a48, [0, 0.012, 0.36], [0, 0, 0], [0.058, 0.016, 0.088], false));
+      G.add(mesh(new THREE.TorusGeometry(0.024, 0.008, 6, 12), 0xe5484a, [0, 0, -0.02]));
+      grip(0xd9a36a);
+      muzzle.position.set(0, 0, 0.42);
+      break;
+    }
+    case 'glass': {
+      // a magnifying glass: wooden handle, gold ring, a glinting lens facing forward
+      G.add(mesh(tube(0.028, 0.024, 0.2), 0x8a5a34, [0, 0, 0.0], ALONG));
+      G.add(mesh(tube(0.03, 0.03, 0.03), 0xf2c84a, [0, 0, 0.11], ALONG));
+      G.add(mesh(new THREE.TorusGeometry(0.11, 0.018, 8, 26), 0xf2c84a, [0, 0, 0.24]));
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.105, 24), new THREE.MeshBasicMaterial({ color: 0xcff0ff, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }));
+      lens.position.set(0, 0, 0.24); lens.userData.noOutline = true; G.add(lens);
+      G.add(mesh(sphere, 0xffffff, [0.04, 0.04, 0.245], [0, 0, 0], [0.025, 0.012, 0.004], false));
+      muzzle.position.set(0, 0, 0.26);
+      break;
+    }
   }
   G.add(muzzle);
   return { group: G, muzzle, hold };

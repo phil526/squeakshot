@@ -52,7 +52,7 @@ export const AREAS: AreaDef[] = [
 ];
 export const areaIndex = (k: AreaKey) => AREAS.findIndex(a => a.key === k);
 
-export type GunId = 'cork' | 'pea' | 'seed' | 'bubble' | 'rocket' | 'acorn' | 'chilli' | 'zap' | 'champ';
+export type GunId = 'cork' | 'pea' | 'seed' | 'bubble' | 'rocket' | 'acorn' | 'chilli' | 'zap' | 'champ' | 'chicken' | 'spoon' | 'cushion' | 'windup' | 'glass';
 /** mag = shots before a reload, reload = seconds; kick = how hard it shoves (recoil, camera); hold = how Biscuit carries it (0.6.0) */
 export interface GunDef { name: string; blurb: string; rate: number; dmg: number; speed: number; range: number; colour: string; mag: number; reload: number; kick: number; hold: 'paw' | 'shoulder' | 'none' }
 export const GUNS: Record<GunId, GunDef> = {
@@ -65,6 +65,12 @@ export const GUNS: Record<GunId, GunDef> = {
   chilli: { name: 'Chilli Squirter', blurb: 'Sprays a short stream of fiery chilli sauce.', rate: 11, dmg: 1.7, speed: 13, range: 6.5, colour: '#ff5a2a', mag: 44, reload: 0.9, kick: 0.25, hold: 'paw' },
   zap:    { name: 'Static Zapper', blurb: 'A crackle of static that jumps from critter to critter.', rate: 1.4, dmg: 10, speed: 0, range: 12, colour: '#ffd84a', mag: 8, reload: 0.8, kick: 0.8, hold: 'paw' },
   champ:  { name: 'Champagne Cannon', blurb: 'One huge cork that smashes through a whole line.', rate: 0.5, dmg: 55, speed: 34, range: 26, colour: '#f2d27a', mag: 2, reload: 1.1, kick: 2.6, hold: 'shoulder' },
+  // 0.8.0: the wacky five
+  chicken: { name: 'Rubber Chicken Launcher', blurb: 'Squawking rubber chickens that bounce from critter to critter.', rate: 1.1, dmg: 12, speed: 18, range: 15, colour: '#ffd23a', mag: 6, reload: 0.8, kick: 0.7, hold: 'paw' },
+  spoon:   { name: 'Boomerang Spoon', blurb: 'A wooden spoon that curves out and comes back, hitting both ways.', rate: 0.9, dmg: 14, speed: 15, range: 10, colour: '#d9a36a', mag: 4, reload: 0.6, kick: 0.5, hold: 'paw' },
+  cushion: { name: 'Whoopee Cushions', blurb: 'Drops cushions behind you. Critters that step on one go flying.', rate: 0.8, dmg: 26, speed: 0, range: 2.6, colour: '#ff7ab0', mag: 0, reload: 0, kick: 0, hold: 'none' },
+  windup:  { name: 'Wind-up Mouse Squad', blurb: 'Clockwork mice waddle off, grab a critter and go POP.', rate: 0.7, dmg: 22, speed: 5, range: 14, colour: '#c8ccd6', mag: 0, reload: 0, kick: 0, hold: 'none' },
+  glass:   { name: 'Magnifying Glass', blurb: 'A sunbeam that sweeps across the floor and burns a line.', rate: 7, dmg: 3.2, speed: 0, range: 11, colour: '#ffe27a', mag: 21, reload: 1.2, kick: 0.1, hold: 'paw' },
 };
 export const MAX_GUNS = 6;
 export const MAX_GUN_LV = 5;
@@ -94,6 +100,11 @@ export function gunLevelText(id: GunId, lv: number): string {
     chilli: ['', '+30% damage', 'Wider spray', '+25% reach', 'Leaves critters burning'],
     zap:    ['', '+1 jump', '+30% damage', '+2 jumps', 'Zaps twice'],
     champ:  ['', '+30% damage', 'Foam splash where it lands', 'Two corks', '+40% damage, bigger splash'],
+    chicken: ['', '+1 bounce', '+30% damage', 'Two chickens', 'Feather burst on the last bounce'],
+    spoon:   ['', '+30% damage', 'Bigger spoon', 'Flies further and faster', 'Two spoons that cross over'],
+    cushion: ['', 'Bigger PFFT', '+30% damage', 'Drops faster, 2 more out at once', 'The stink cloud lingers and scares critters'],
+    windup:  ['', '+1 mouse out at once, faster', '+30% damage', 'Two mice at a time', 'Sometimes sends a giant cheese truck'],
+    glass:   ['', '+30% damage', 'Wider beam', 'The scorch trail burns', '+40% damage, sweeps faster'],
   };
   return t[id][lv - 1] ?? '';
 }
