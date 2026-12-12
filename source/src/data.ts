@@ -52,15 +52,19 @@ export const AREAS: AreaDef[] = [
 ];
 export const areaIndex = (k: AreaKey) => AREAS.findIndex(a => a.key === k);
 
-export type GunId = 'cork' | 'pea' | 'seed' | 'bubble' | 'rocket' | 'acorn';
-export interface GunDef { name: string; blurb: string; rate: number; dmg: number; speed: number; range: number; colour: string }
+export type GunId = 'cork' | 'pea' | 'seed' | 'bubble' | 'rocket' | 'acorn' | 'chilli' | 'zap' | 'champ';
+/** mag = shots before a reload, reload = seconds; kick = how hard it shoves (recoil, camera); hold = how Biscuit carries it (0.6.0) */
+export interface GunDef { name: string; blurb: string; rate: number; dmg: number; speed: number; range: number; colour: string; mag: number; reload: number; kick: number; hold: 'paw' | 'shoulder' | 'none' }
 export const GUNS: Record<GunId, GunDef> = {
-  cork:   { name: 'Cork Popper',   blurb: 'Pops a cork at the nearest critter.',          rate: 2.4, dmg: 11, speed: 26, range: 17, colour: '#ffc53d' },
-  pea:    { name: 'Pea Shooter',   blurb: 'A rapid stream of springy peas.',               rate: 8,   dmg: 3.6, speed: 30, range: 15, colour: '#7bd45a' },
-  seed:   { name: 'Seed Scatter',  blurb: 'A close-range spray of five sunflower seeds.',  rate: 1.2, dmg: 6,  speed: 22, range: 9,  colour: '#b07a48' },
-  bubble: { name: 'Bubble Wand',   blurb: 'Big slow bubbles that burst through critters.', rate: 1.3, dmg: 9,  speed: 11, range: 16, colour: '#8fd8ff' },
-  rocket: { name: 'Fizz Rocket',   blurb: 'A sherbet rocket that goes off with a BOOM.',   rate: 0.7, dmg: 30, speed: 16, range: 20, colour: '#ff6b6b' },
-  acorn:  { name: 'Acorn Orbit',   blurb: 'Acorns whirl round you and bonk what they touch.', rate: 0, dmg: 9, speed: 0, range: 2.2, colour: '#c98a3c' },
+  cork:   { name: 'Cork Popper',   blurb: 'Pops a cork at the nearest critter.',          rate: 2.4, dmg: 11, speed: 26, range: 17, colour: '#ffc53d', mag: 8,  reload: 0.6, kick: 1,    hold: 'paw' },
+  pea:    { name: 'Pea Shooter',   blurb: 'A rapid stream of springy peas.',               rate: 8,   dmg: 3.6, speed: 30, range: 15, colour: '#7bd45a', mag: 48, reload: 0.8, kick: 0.35, hold: 'paw' },
+  seed:   { name: 'Seed Scatter',  blurb: 'A close-range spray of five sunflower seeds.',  rate: 1.2, dmg: 6,  speed: 22, range: 9,  colour: '#b07a48', mag: 5,  reload: 0.7, kick: 1.3,  hold: 'paw' },
+  bubble: { name: 'Bubble Wand',   blurb: 'Big slow bubbles that burst through critters.', rate: 1.3, dmg: 9,  speed: 11, range: 16, colour: '#8fd8ff', mag: 6,  reload: 0.7, kick: 0.5,  hold: 'paw' },
+  rocket: { name: 'Fizz Rocket',   blurb: 'A sherbet rocket that goes off with a BOOM.',   rate: 0.7, dmg: 30, speed: 16, range: 20, colour: '#ff6b6b', mag: 3,  reload: 0.9, kick: 2,    hold: 'shoulder' },
+  acorn:  { name: 'Acorn Orbit',   blurb: 'Acorns whirl round you and bonk what they touch.', rate: 0, dmg: 9, speed: 0, range: 2.2, colour: '#c98a3c', mag: 0, reload: 0, kick: 0, hold: 'none' },
+  chilli: { name: 'Chilli Squirter', blurb: 'Sprays a short stream of fiery chilli sauce.', rate: 11, dmg: 1.7, speed: 13, range: 6.5, colour: '#ff5a2a', mag: 44, reload: 0.9, kick: 0.25, hold: 'paw' },
+  zap:    { name: 'Static Zapper', blurb: 'A crackle of static that jumps from critter to critter.', rate: 1.4, dmg: 10, speed: 0, range: 12, colour: '#ffd84a', mag: 8, reload: 0.8, kick: 0.8, hold: 'paw' },
+  champ:  { name: 'Champagne Cannon', blurb: 'One huge cork that smashes through a whole line.', rate: 0.5, dmg: 55, speed: 34, range: 26, colour: '#f2d27a', mag: 2, reload: 1.1, kick: 2.6, hold: 'shoulder' },
 };
 export const MAX_GUNS = 6;
 export const MAX_GUN_LV = 5;
@@ -75,6 +79,9 @@ export const PERKS: Record<PerkId, { name: string; blurb: string; max: number }>
   snack:    { name: 'Picnic Snack',  blurb: 'Heal 40 health.',                     max: 99 },
 };
 
+/** Shots in a full magazine at a gun's level (+25% a level after the first). */
+export const magOf = (id: GunId, lv: number): number => Math.round(GUNS[id].mag * (1 + (lv - 1) * 0.25));
+
 /** What a gun's level adds, shown on its card. */
 export function gunLevelText(id: GunId, lv: number): string {
   const t: Record<GunId, string[]> = {
@@ -84,6 +91,9 @@ export function gunLevelText(id: GunId, lv: number): string {
     bubble: ['', 'Bubbles go through 2 more', '+30% damage, bigger', 'Two bubbles', 'Bubbles go through 3 more'],
     rocket: ['', '+30% blast size', '+40% damage', 'Two rockets', '+40% blast size'],
     acorn:  ['', '+1 acorn', '+30% damage', '+1 acorn, faster spin', '+1 acorn, wider'],
+    chilli: ['', '+30% damage', 'Wider spray', '+25% reach', 'Leaves critters burning'],
+    zap:    ['', '+1 jump', '+30% damage', '+2 jumps', 'Zaps twice'],
+    champ:  ['', '+30% damage', 'Foam splash where it lands', 'Two corks', '+40% damage, bigger splash'],
   };
   return t[id][lv - 1] ?? '';
 }

@@ -3,7 +3,7 @@
 // Sir Wobblesworth on the last. Rendering lives in src/render; this file owns the rules, the camera and the flow.
 
 import * as THREE from 'three';
-import { KINDS, WAVES, AREAS, BOSS_WAVE, GUNS, PERKS, MAX_GUNS, MAX_GUN_LV, areaIndex, type AreaKey, type AreaDef, type BossDef, type Kind, type GunId, type PerkId } from './data';
+import { KINDS, WAVES, AREAS, BOSS_WAVE, GUNS, PERKS, MAX_GUNS, MAX_GUN_LV, areaIndex, magOf, type AreaKey, type AreaDef, type BossDef, type Kind, type GunId, type PerkId } from './data';
 import { ARENA_R, type World } from './render/world';
 import { MouseModel, type Hero } from './render/mouse';
 import { Critters } from './render/critters';
@@ -15,15 +15,18 @@ import type { Audio } from './audio/audio';
 
 export type Phase = 'menu' | 'play' | 'levelup' | 'paused' | 'over' | 'won';
 
-interface Enemy { kind: Kind; x: number; z: number; y: number; vx: number; vz: number; hp: number; max: number; r: number; yaw: number; t: number; flash: number; spawn: number; cd: number; acorn: number; dead: boolean; kx: number; kz: number }
-interface Shot { kind: GunId | 'spit' | 'blob'; x: number; y: number; z: number; vx: number; vz: number; vy: number; dmg: number; life: number; r: number; pierce: number; hits: Enemy[]; foe: boolean; blast: number; s: number }
+interface Enemy { kind: Kind; x: number; z: number; y: number; vx: number; vz: number; hp: number; max: number; r: number; yaw: number; t: number; flash: number; spawn: number; cd: number; acorn: number; dead: boolean; kx: number; kz: number;
+  /** 0.6.0 hit reactions: a spin from the hit, a stagger (big ones), chilli burn */ spin: number; spinV: number; stun: number; burn: number; burnD: number; burnT: number }
+interface Shot { kind: GunId | 'spit' | 'blob'; age?: number; x: number; y: number; z: number; vx: number; vz: number; vy: number; dmg: number; life: number; r: number; pierce: number; hits: Enemy[]; foe: boolean; blast: number; s: number }
 interface Crumb { x: number; z: number; y: number; v: number; t: number; pull: boolean; berry: boolean; vy: number }
-export interface Gun { id: GunId; lv: number; cd: number }
+export interface Gun { id: GunId; lv: number; cd: number; ammo: number; rl: number }
 export interface Card { type: 'gun' | 'perk'; id: GunId | PerkId; lv: number; name: string; text: string; isNew: boolean }
 export interface RunStats { wave: number; kills: number; level: number; time: number; guns: Gun[]; won: boolean; best: number; area: AreaKey; hp: number }
 
 export interface Hooks {
-  dmg(p: THREE.Vector3, n: number, crit: boolean): void;
+  dmg(p: THREE.Vector3, n: number, crit: boolean, key?: object): void;
+  /** a gun's name, big and gold, over the action (0.6.0) */
+  callout?(title: string, sub: string, colour: string): void;
   banner(big: string, small?: string, gold?: string): void;
   levelUp(cards: Card[]): void;
   end(s: RunStats): void;
@@ -78,6 +81,14 @@ export class Game {
   private bossRing: THREE.Mesh;
   private ringGeoBossShock: THREE.Mesh;
   private shockR = -1;
+  // 0.6.0: the gun in Biscuit's paws, its reload and swap, lightning bolts, health bars, trails, the pickup ring
+  held: GunId = 'cork'; private holdT = 0; private swapT = -1; private reloadT = -1; private heldKick = 0; private aimPitch = 0;
+  private bolts: { pts: THREE.Vector3[]; t: number; max: number; w: number }[] = [];
+  private callQ: { t: string; s: string; c: string }[] = [];
+  private quiet = false;
+  private hpBg: Pool; private hpFg: Pool; private streaks: Pool; private boltPool: Pool;
+  private pickRing: THREE.Group;
+  private zapAgain: { t: number; lv: number }[] = [];
   best = 0;
   god = Q.has('god');
 
@@ -110,7 +121,28 @@ export class Game {
       rocket: new Pool(rocketG, toon(0xff6b6b), 30, g, 0.02),
       spit: new Pool(sphere, toon(0xff9a3c), 80, g, 0.02),
       blob: new Pool(sphere, ownToon(0xff5a7a), 120, g, 0.025),
+      chilli: new Pool(sphere, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }), 260, g),
+      champ: new Pool(corkG, toon(0xd9a36a), 12, g, 0.02),
     };
+    this.shotPools.chilli.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(260 * 3).fill(1), 3);
+    // health bars over hurt critters: a dark back and a coloured fill, both facing the camera
+    const bar = new THREE.PlaneGeometry(1, 1);
+    this.hpBg = new Pool(bar, new THREE.MeshBasicMaterial({ color: 0x3a2418, depthWrite: false, toneMapped: false, fog: false }), 260, g);
+    this.hpFg = new Pool(bar, new THREE.MeshBasicMaterial({ color: 0xffffff, depthWrite: false, toneMapped: false, fog: false }), 260, g);
+    this.hpFg.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(260 * 3).fill(1), 3);
+    this.hpBg.mesh.renderOrder = 7; this.hpFg.mesh.renderOrder = 8;
+    // short streaks behind every shot, and the static zapper's lightning
+    const unit = new THREE.BoxGeometry(1, 1, 1); unit.translate(0, 0, -0.5);
+    this.streaks = new Pool(unit, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, toneMapped: false }), 420, g);
+    this.streaks.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(420 * 3).fill(1), 3);
+    this.boltPool = new Pool(unit, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, fog: false }), 240, g);
+    this.boltPool.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(240 * 3).fill(1), 3);
+    this.boltPool.mesh.renderOrder = 6;
+    // the pickup ring: a soft glow under Biscuit showing how far crumbs get pulled in
+    this.pickRing = new THREE.Group();
+    const pr = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 72).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xb8f07a, transparent: true, opacity: 0.55, depthWrite: false, toneMapped: false }));
+    const pd = new THREE.Mesh(new THREE.CircleGeometry(0.93, 72).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xd8ff9a, transparent: true, opacity: 0.12, depthWrite: false, toneMapped: false }));
+    pr.renderOrder = pd.renderOrder = 1; this.pickRing.add(pd, pr); this.pickRing.visible = false; g.add(this.pickRing);
     const crumbG = new THREE.CylinderGeometry(0.2, 0.2, 0.16, 3); crumbG.rotateY(0.3);
     this.crumbPool = new Pool(crumbG, toon(0xffffff, { emissive: 0x332200 }), 500, g, 0.02);
     this.crumbPool.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(500 * 3).fill(1), 3);
@@ -190,14 +222,16 @@ export class Game {
     this.px = 0; this.pz = 8; this.pvx = this.pvz = 0; this.facing = Math.PI; this.camYaw = 0;
     this.hp = this.maxHp = 100; this.inv = 0; this.hurtT = 0; this.roll = -1; this.rollCd = 0;
     this.xp = 0; this.level = 1; this.need = 6; this.pendingLevels = 0;
-    this.guns = [{ id: 'cork', lv: 1, cd: 0.3 }]; this.perks = {};
+    this.guns = [{ id: 'cork', lv: 1, cd: 0.3, ammo: magOf('cork', 1), rl: 0 }]; this.perks = {};
+    this.held = 'cork'; this.holdT = 0; this.swapT = -1; this.reloadT = -1; this.bolts = []; this.callQ = []; this.zapAgain = []; this.hero.setGun?.('cork');
     this.kills = 0; this.time = 0;
     this.enemies = []; this.shots = []; this.crumbs = [];
     this.wave = 0; this.queue = []; this.breather = 1.2; this.bossOn = false; this.boss.root.visible = false; this.hooks.bossBar(false, 0);
     this.slowMo = 1; this.endT = -1; this.shockR = -1; this.hitStop = 0; this.camKick = 0; this.fx?.clear(); this.ringGeoBossShock.visible = false; this.bossRing.visible = false;
     this.podium.visible = false; this.stars.visible = false; this.stageT = 0;
     const sw = Number(Q.get('wave') || 0);
-    if (sw > 1) { this.wave = sw - 1; for (let i = 1; i < Math.min(sw, 8); i++) this.applyCard(this.offer()[0]); }
+    if (sw > 1) { this.wave = sw - 1; this.quiet = true; for (let i = 1; i < Math.min(sw, 8); i++) this.applyCard(this.offer()[0]); this.quiet = false; }
+    const gq = Q.get('guns'); if (gq) { this.quiet = true; for (const id of gq.split(',') as GunId[]) if (GUNS[id]) this.applyCard({ type: 'gun', id, lv: 1, name: '', text: '', isNew: true }); this.quiet = false; }
   }
 
   start(): void { this.reset(); this.phase = 'play'; this.input.enabled = true; this.audio.music(this.A.music); }
@@ -231,7 +265,10 @@ export class Game {
   applyCard(c: Card): void {
     if (c.type === 'gun') {
       const g = this.guns.find(x => x.id === c.id);
-      if (g) g.lv = c.lv; else this.guns.push({ id: c.id as GunId, lv: 1, cd: 0.2 });
+      if (g) { g.lv = c.lv; g.ammo = magOf(g.id, g.lv); g.rl = 0; } else this.guns.push({ id: c.id as GunId, lv: 1, cd: 0.2, ammo: magOf(c.id as GunId, 1), rl: 0 });
+      // its name goes up in lights once play carries on
+      const G = GUNS[c.id as GunId];
+      if (!this.quiet) this.callQ.push({ t: G.name.toUpperCase(), s: c.isNew || !g ? 'NEW GUN!' : `LEVEL ${c.lv}`, c: G.colour });
     } else {
       const id = c.id as PerkId;
       this.perks[id] = (this.perks[id] ?? 0) + 1;
@@ -246,6 +283,24 @@ export class Game {
     this.pendingLevels--;
     if (this.pendingLevels > 0) { this.hooks.levelUp(this.offer()); return; }
     this.phase = 'play'; this.input.enabled = true;
+    this.flushCallouts();
+  }
+
+  private flushCallouts(): void {
+    if (!this.callQ.length || !this.hooks.callout) { this.callQ = []; return; }
+    const q = this.callQ.slice(-2); this.callQ = [];
+    q.forEach((c, i) => setTimeout(() => this.hooks.callout!(c.t, c.s, c.c), 250 + i * 1500));
+    // the newest gun goes straight into his paws
+    const last = this.guns.find(g => GUNS[g.id].name.toUpperCase() === q[q.length - 1].t);
+    if (last && GUNS[last.id].hold !== 'none') this.holdGun(last.id);
+  }
+
+  /** Flip another gun into Biscuit's paws. */
+  private holdGun(id: GunId): void {
+    if (id === this.held) return;
+    this.held = id; this.holdT = 0; this.swapT = 0; this.reloadT = -1;
+    this.hero.setGun?.(id);
+    this.audio.play('swap', 0.45);
   }
 
   // ------------------------------------------------------------------ the frame
@@ -324,6 +379,12 @@ export class Game {
     if (tgt) want = Math.atan2(tgt.x - this.px, tgt.z - this.pz);
     else if (mag > 0.1) want = Math.atan2(dx, dz);
     this.facing += wrap(want - this.facing) * (1 - Math.exp(-dt * 14));
+    // the gun tips up at a tall target (the boss), and the swap and reload animations run on
+    const pitchWant = tgt ? Math.atan2(Math.max(0, tgt.y - 0.75), Math.max(1.5, Math.hypot(tgt.x - this.px, tgt.z - this.pz))) : 0;
+    this.aimPitch += (pitchWant - this.aimPitch) * (1 - Math.exp(-dt * 10));
+    this.holdT += dt;
+    if (this.swapT >= 0) { this.swapT += dt / 0.32; if (this.swapT >= 1) this.swapT = -1; }
+    if (this.reloadT >= 0) { const g = this.guns.find(x => x.id === this.held); this.reloadT += dt / Math.max(0.3, (g ? GUNS[g.id].reload : 0.6)); if (this.reloadT >= 1 || !g || g.rl <= 0) this.reloadT = -1; }
 
     this.updateGuns(dt);
     this.updateShots(dt);
@@ -374,22 +435,25 @@ export class Game {
 
   private updateGuns(dt: number): void {
     this.fired = false;
+    // a second zap from a level 5 static zapper, a beat after the first
+    for (let i = this.zapAgain.length - 1; i >= 0; i--) { const z = this.zapAgain[i]; z.t -= dt; if (z.t <= 0) { this.zapAgain.splice(i, 1); const t = this.nearest(this.px, this.pz, GUNS.zap.range, true); if (t) this.zap(t, z.lv); } }
     for (const g of this.guns) {
       const G = GUNS[g.id], L = g.lv;
       if (g.id === 'acorn') continue;
-      g.cd -= dt * this.rateMult;
+      // reloading: no shots till the magazine is full again
+      if (g.rl > 0) { g.rl -= dt * this.rateMult; if (g.rl <= 0) { g.rl = 0; g.ammo = magOf(g.id, L); } continue; }
+      g.cd -= dt * this.rateMult * 1.12;
       if (g.cd > 0) continue;
       let rate = G.rate;
       if (g.id === 'cork' && L >= 4) rate *= 1.3;
       if (g.id === 'pea' && L >= 2) rate *= 1.25;
-      const range = G.range + (g.id === 'seed' && L >= 4 ? 3 : 0);
+      const range = G.range + (g.id === 'seed' && L >= 4 ? 3 : 0) + (g.id === 'chilli' && L >= 4 ? G.range * 0.25 : 0);
       const t = this.nearest(this.px, this.pz, range, true);
       if (!t) { g.cd = 0.05; continue; }
       g.cd += 1 / rate;
       if (g.cd < 0) g.cd = 0;
       const ang = Math.atan2(t.x - this.px, t.z - this.pz);
       const dist = Math.hypot(t.x - this.px, t.z - this.pz);
-      this.fired = true;
       switch (g.id) {
         case 'cork': {
           const n = L >= 5 ? 3 : L >= 3 ? 2 : 1, dmg = G.dmg * (L >= 2 ? 1.3 : 1);
@@ -422,17 +486,92 @@ export class Game {
           this.audio.play('rocket', 0.6);
           break;
         }
+        case 'chilli': {
+          // a stream of sauce blobs that grow and fade; each can go through one critter
+          const dmg = G.dmg * (L >= 2 ? 1.3 : 1), spread = L >= 3 ? 0.34 : 0.22, n = L >= 3 ? 3 : 2;
+          for (let i = 0; i < n; i++) this.shoot('chilli', ang + rand(-spread, spread), dmg, G.speed * rand(0.85, 1.1), range, { r: 0.3, s: 0.16, pierce: 1, y: 0.65, age: 0 });
+          if (g.ammo % 3 === 0) this.audio.play('squirt', 0.35, rand(0.9, 1.15));
+          break;
+        }
+        case 'zap': {
+          this.zap(t, L);
+          if (L >= 5) this.zapAgain.push({ t: 0.16, lv: L });
+          break;
+        }
+        case 'champ': {
+          const n = L >= 4 ? 2 : 1, dmg = G.dmg * (L >= 2 ? 1.3 : 1) * (L >= 5 ? 1.4 : 1);
+          for (let i = 0; i < n; i++) this.shoot('champ', ang + (n > 1 ? (i - 0.5) * 0.12 : 0), dmg, G.speed, range, { r: 0.55, s: 2.4, pierce: 99, y: 0.85, blast: L >= 3 ? (L >= 5 ? 3.2 : 2.4) : 0 });
+          this.audio.play('champ', 0.85);
+          // the cork's kick shoves Biscuit back a step
+          this.pvx -= Math.sin(this.facing) * 7; this.pvz -= Math.cos(this.facing) * 7;
+          break;
+        }
       }
+      if (g.id === 'rocket') { this.pvx -= Math.sin(this.facing) * 4; this.pvz -= Math.cos(this.facing) * 4; }
+      // every shot uses one from the magazine; empty means a reload
+      g.ammo--;
+      if (g.ammo <= 0) {
+        g.rl = G.reload;
+        this.audio.play('reload', g.id === this.held ? 0.5 : 0.25);
+        if (g.id === this.held) this.reloadT = 0;
+      }
+      // the gun in his paws kicks; a different gun that fires takes over his paws once he has held this one a while
+      if (g.id !== this.held && this.holdT > 1.4 && this.swapT < 0 && this.reloadT < 0 && G.hold !== 'none') this.holdGun(g.id);
+      const isHeld = g.id === this.held;
+      if (isHeld) { this.fired = true; this.heldKick = G.kick; }
       // a muzzle puff in the gun's own colours, and a push on the camera to match the gun's weight
-      const mx = this.px + Math.sin(this.facing) * 0.75, mz = this.pz + Math.cos(this.facing) * 0.75;
+      let mx = this.px + Math.sin(this.facing) * 0.75, my = 0.7, mz = this.pz + Math.cos(this.facing) * 0.75;
+      if (isHeld && this.swapT < 0) { this.hero.muzzle.getWorldPosition(v3); mx = v3.x; my = v3.y; mz = v3.z; }
+      const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
       switch (g.id) {
-        case 'cork': this.fx.puff(mx, 0.7, mz, 0.18, 0xfff6ea, 0.2, 0.25); this.fx.hitStars(mx, 0.75, mz, 1, 0.6); this.kick(0.05); break;
-        case 'pea': this.fx.puff(mx, 0.7, mz, 0.1, 0xc8f5a8, 0.14, 0.15); this.kick(0.015); break;
-        case 'seed': for (let i = 0; i < 3; i++) this.fx.puff(mx + rand(-0.2, 0.2), 0.65, mz + rand(-0.2, 0.2), 0.14, 0xe8d6b0, 0.25, 0.3); this.kick(0.07); break;
-        case 'bubble': this.fx.sparkle(mx, 0.8, mz, 3, 0.3, [0xbfe8ff, 0xffc6e8, 0xd8ffd0, 0xfff2b0]); this.kick(0.02); break;
-        case 'rocket': this.fx.puff(mx, 0.75, mz, 0.4, 0xffd08a, 0.3, 0.3); this.fx.puff(this.px - Math.sin(this.facing) * 0.4, 0.8, this.pz - Math.cos(this.facing) * 0.4, 0.35, 0xe8e4dc, 0.5, 0.6); this.kick(0.16); this.camShake = Math.min(0.5, this.camShake + 0.05); break;
+        case 'cork': this.fx.puff(mx, my, mz, 0.18, 0xfff6ea, 0.2, 0.25); this.fx.hitStars(mx, my + 0.05, mz, 1, 0.6); this.kick(0.05); break;
+        case 'pea': this.fx.puff(mx, my, mz, 0.1, 0xc8f5a8, 0.14, 0.15); this.kick(0.015); break;
+        case 'seed': for (let i = 0; i < 3; i++) this.fx.puff(mx + rand(-0.2, 0.2), my - 0.05, mz + rand(-0.2, 0.2), 0.14, 0xe8d6b0, 0.25, 0.3); this.kick(0.07); break;
+        case 'bubble': this.fx.sparkle(mx, my + 0.1, mz, 3, 0.3, [0xbfe8ff, 0xffc6e8, 0xd8ffd0, 0xfff2b0]); this.kick(0.02); break;
+        case 'rocket': this.fx.puff(mx, my, mz, 0.4, 0xffd08a, 0.3, 0.3); this.fx.puff(this.px - fx * 0.5, my + 0.1, this.pz - fz * 0.5, 0.45, 0xe8e4dc, 0.5, 0.6); this.kick(0.16); this.camShake = Math.min(0.5, this.camShake + 0.05); break;
+        case 'chilli': if (Math.random() < 0.5) this.fx.puff(mx, my, mz, 0.12, 0xffb03a, 0.12, 0.1); this.kick(0.008); break;
+        case 'zap': this.fx.sparkle(mx, my, mz, 4, 0.25, [0xfff27a, 0xbff6ff, 0xffffff]); this.kick(0.04); break;
+        case 'champ': this.poof(mx + fx * 0.3, my, mz + fz * 0.3, 0.7, 0xfff8e8); for (let i = 0; i < 6; i++) this.fx.puff(mx + fx * rand(0.2, 1.2), my + rand(-0.1, 0.2), mz + fz * rand(0.2, 1.2), rand(0.12, 0.22), 0xfffbe8, 0.5, 0.6); this.kick(0.26); this.camShake = Math.min(0.5, this.camShake + 0.1); this.hitStop = Math.max(this.hitStop, 0.03); break;
       }
     }
+  }
+
+  /** The static zapper: a crackle from the muzzle to the target, then jumping on to the nearest critters. */
+  private zap(t: { x: number; z: number; y: number; e: Enemy | null }, L: number): void {
+    const G = GUNS.zap;
+    let dmg = G.dmg * (L >= 3 ? 1.3 : 1) * this.dmgMult;
+    const jumps = 3 + (L >= 2 ? 1 : 0) + (L >= 4 ? 2 : 0);
+    this.hero.muzzle.getWorldPosition(v3);
+    let from = v3.clone();
+    const hit = new Set<Enemy>();
+    let cur: { x: number; y: number; z: number; e: Enemy | null } | null = t;
+    for (let j = 0; j <= jumps && cur; j++) {
+      const to = new THREE.Vector3(cur.x, cur.e ? cur.e.y + cur.e.r : Math.min(3, this.bossY + 2), cur.z);
+      this.bolt(from, to, j === 0 ? 0.07 : 0.055);
+      if (cur.e) { hit.add(cur.e); this.damage(cur.e, dmg, 0, 0); cur.e.stun = Math.max(cur.e.stun, 0.12); }
+      else this.hitBoss(dmg, to.x, to.y, to.z);
+      this.fx.sparkle(to.x, to.y, to.z, 3, 0.3, [0xfff27a, 0xbff6ff]);
+      dmg *= 0.85; from = to;
+      // the next jump: the nearest critter not yet zapped within a few steps
+      let best: Enemy | null = null, bd = 4.8;
+      for (const e of this.enemies) { if (e.dead || e.spawn < 1 || hit.has(e)) continue; const d = Math.hypot(e.x - to.x, e.z - to.z); if (d < bd) { bd = d; best = e; } }
+      cur = best ? { x: best.x, y: best.y, z: best.z, e: best } : null;
+    }
+    this.audio.play('zap', 0.55, rand(0.9, 1.1));
+  }
+
+  /** A jagged line of light between two points, gone in a blink. */
+  private bolt(a: THREE.Vector3, b: THREE.Vector3, w: number): void {
+    const pts = [a.clone()], n = 6, d = a.distanceTo(b);
+    for (let i = 1; i < n; i++) { const p = a.clone().lerp(b, i / n); p.x += rand(-1, 1) * d * 0.06; p.y += rand(-1, 1) * d * 0.05; p.z += rand(-1, 1) * d * 0.06; pts.push(p); }
+    pts.push(b.clone());
+    this.bolts.push({ pts, t: 0, max: 0.16, w });
+  }
+
+  /** A cartoon cloud: a cluster of soft round puffs, for heavy hits (0.6.0). */
+  private poof(x: number, y: number, z: number, s: number, c = 0xfff6ea): void {
+    this.fx.puff(x, y, z, s * 0.75, c, 0.55, 0.35);
+    for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + rand(-0.3, 0.3); this.fx.puff(x + Math.cos(a) * s * 0.6, y + rand(-0.15, 0.25) * s, z + Math.sin(a) * s * 0.6, s * rand(0.45, 0.6), c, rand(0.45, 0.65), 0.3); }
   }
 
   private acorns(): { n: number; r: number; spin: number; dmg: number } | null {
@@ -459,12 +598,18 @@ export class Game {
     return out;
   }
 
-  damage(e: Enemy, n: number, kx = 0, kz = 0): void {
+  damage(e: Enemy, n: number, kx = 0, kz = 0, quiet = false): void {
     if (e.dead) return;
-    const crit = Math.random() < 0.08; if (crit) n *= 2;
-    e.hp -= n; e.flash = 1; e.kx += kx; e.kz += kz;
-    if (this.showNumbers) this.hooks.dmg(v3.set(e.x, e.y + e.r * 2 + 0.2, e.z), n, crit);
-    this.fx.hitStars(e.x, e.y + e.r, e.z, crit ? 4 : 2, crit ? 1.3 : 1);
+    const crit = !quiet && Math.random() < 0.08; if (crit) n *= 2;
+    e.hp -= n; e.flash = Math.max(e.flash, quiet ? 0.4 : 1);
+    // hit reactions (0.6.0): knocked back (less for the big ones), spun round a little, the big ones stagger
+    const big = e.r >= 0.6, heft = big ? 0.6 : 1.25;
+    e.kx += kx * heft; e.kz += kz * heft;
+    const push = Math.hypot(kx, kz);
+    if (!quiet) { e.spinV += (Math.random() < 0.5 ? -1 : 1) * Math.min(14, 3 + push * 3 + n * 0.15) * (big ? 0.4 : 1); if (big && n >= 8) e.stun = Math.max(e.stun, Math.min(0.25, 0.06 + n * 0.004)); }
+    if (this.showNumbers) this.hooks.dmg(v3.set(e.x, e.y + e.r * 2 + 0.55, e.z), n, crit, e);
+    if (!quiet) this.fx.hitStars(e.x, e.y + e.r, e.z, crit ? 4 : 2, crit ? 1.3 : 1);
+    if (crit && big) this.poof(e.x, e.y + e.r, e.z, 0.6);
     if (e.hp <= 0) this.kill(e);
   }
 
@@ -472,8 +617,9 @@ export class Game {
     if (!this.bossOn || this.bossHp <= 0) return;
     const crit = Math.random() < 0.08; if (crit) n *= 2;
     this.bossHp -= n; this.bossFlash = 1;
-    if (this.showNumbers) this.hooks.dmg(v3.set(x, y + 0.5, z), n, crit);
+    if (this.showNumbers) this.hooks.dmg(v3.set(x, y + 0.5, z), n, crit, this.boss);
     this.fx.hitStars(x, y, z, crit ? 4 : 2, crit ? 1.4 : 1.1);
+    if (n >= 25 || crit) this.poof(x, y, z, n >= 45 ? 1.1 : 0.75);
     if (this.bossHp <= 0) this.bossDown();
   }
 
@@ -495,6 +641,7 @@ export class Game {
       const s = this.shots[i];
       s.life -= dt;
       s.x += s.vx * dt; s.z += s.vz * dt; s.y += s.vy * dt;
+      if (s.age !== undefined) { s.age += dt; if (s.kind === 'chilli') { s.vx *= Math.exp(-dt * 1.5); s.vz *= Math.exp(-dt * 1.5); s.r = 0.3 + s.age * 0.9; } }
       if (s.foe) {
         if (s.kind === 'blob') { s.vy -= 14 * dt; if (s.y < 0.3) { s.life = 0; this.fx.puff(s.x, 0.2, s.z, 0.35, 0xff8fa3); } }
         if (Math.hypot(s.x - this.px, s.z - this.pz) < s.r + 0.4 && s.y < 1.4) { this.hurt(s.dmg); s.life = 0; this.fx.puff(s.x, s.y, s.z, 0.4, s.kind === 'blob' ? 0xff8fa3 : 0xffb46a); }
@@ -504,16 +651,19 @@ export class Game {
           if (e.dead || e.spawn < 1 || s.hits.includes(e)) continue;
           const dy = s.y - (e.y + e.r);
           if (Math.hypot(e.x - s.x, e.z - s.z) < e.r + s.r && Math.abs(dy) < e.r + 0.6) {
-            if (s.blast) { this.explode(s); gone = true; break; }
-            const sp = Math.hypot(s.vx, s.vz) || 1;
-            this.damage(e, s.dmg, s.vx / sp * 1.2, s.vz / sp * 1.2);
+            if (s.blast && s.kind !== 'champ') { this.explode(s); gone = true; break; }
+            const sp = Math.hypot(s.vx, s.vz) || 1, push = s.kind === 'champ' ? 4 : s.kind === 'chilli' ? 0.3 : 1.2;
+            this.damage(e, s.dmg, s.vx / sp * push, s.vz / sp * push);
             s.hits.push(e);
+            if (s.kind === 'chilli') { const cl = this.guns.find(x => x.id === 'chilli'); if (cl && cl.lv >= 5) { e.burn = 2.2; e.burnD = Math.max(e.burnD, GUNS.chilli.dmg * 4 * this.dmgMult); } }
+            if (s.kind === 'champ') { this.poof(e.x, e.y + e.r, e.z, 0.45, 0xfffbe8); this.audio.play('bonk', 0.5, 0.7); }
             if (s.kind === 'cork' || s.kind === 'seed' || s.kind === 'pea') this.audio.play('hit', 0.35);
             if (s.pierce-- <= 0) { gone = true; if (s.kind === 'bubble') this.fx.puff(s.x, s.y, s.z, s.s, 0xd8f4ff, 0.2); break; }
           }
         }
         if (!gone && this.bossOn && this.bossHp > 0 && Math.hypot(this.bossX - s.x, this.bossZ - s.z) < this.B.r * this.bossScale() + s.r) {
           if (s.blast) this.explode(s); else { this.hitBoss(s.dmg, s.x, s.y + 0.6, s.z); this.audio.play('hit', 0.4, 0.8); }
+          if (s.kind === 'champ' && !s.blast) this.poof(s.x, s.y + 0.4, s.z, 1, 0xfffbe8);
           gone = true;
         }
         if (gone) s.life = 0;
@@ -525,11 +675,24 @@ export class Game {
 
   private explode(s: Shot): void {
     const r = s.blast;
-    this.fx.ring(s.x, s.z, 0.3, r, 0xffc83d, 0.35);
-    this.fx.puff(s.x, 0.6, s.z, r * 0.45, 0xffe08a, 0.35, 1);
-    this.fx.puff(s.x, 0.4, s.z, r * 0.3, 0xff9a5c, 0.3, 0.6);
+    if (s.kind === 'champ') {
+      // champagne foam: a big creamy splash that soaks everything round it
+      this.poof(s.x, 0.6, s.z, r * 0.55, 0xfffbe8);
+      this.fx.ring(s.x, s.z, 0.3, r, 0xfff2c0, 0.4);
+      this.fx.sparkle(s.x, 1, s.z, 16, r * 0.6, [0xfff2b0, 0xffffff, 0xf2d27a]);
+      this.audio.play('popBig', 0.5, 1.3);
+    } else {
+      // a proper cartoon boom: a bright flash, a cloud, a fast white shockwave behind the gold ring
+      this.fx.puff(s.x, 0.8, s.z, r * 0.35, 0xfff8d0, 0.12, 0.1);
+      this.fx.ring(s.x, s.z, 0.3, r, 0xffc83d, 0.35);
+      this.fx.ring(s.x, s.z, 0.2, r * 1.6, 0xfff6ea, 0.45);
+      this.fx.puff(s.x, 0.6, s.z, r * 0.45, 0xffe08a, 0.35, 1);
+      this.fx.puff(s.x, 0.4, s.z, r * 0.3, 0xff9a5c, 0.3, 0.6);
+      this.poof(s.x, 0.7, s.z, r * 0.4);
+      this.fx.sprinkle(s.x, 0.8, s.z, 14, 1.4);
+      this.audio.play('boom', 0.55);
+    }
     this.fx.hitStars(s.x, 0.8, s.z, 5, 1.2);
-    this.audio.play('boom', 0.55);
     const before = this.kills;
     for (const e of this.enemies) if (!e.dead && Math.hypot(e.x - s.x, e.z - s.z) < r + e.r) { const d = Math.hypot(e.x - s.x, e.z - s.z) || 1; this.damage(e, s.dmg, (e.x - s.x) / d * 3, (e.z - s.z) / d * 3); }
     this.camShake = Math.min(0.5, this.camShake + 0.08);
@@ -556,7 +719,7 @@ export class Game {
     }
     const hp = K.hp * this.A.hp * (1 + (this.wave - 1) * 0.12);
     Game.see(kind);
-    this.enemies.push({ kind, x: x!, z: z!, y: 0, vx: 0, vz: 0, hp, max: hp, r: K.r, yaw: 0, t: Math.random() * 10, flash: 0, spawn: 0, cd: rand(1.5, 3), acorn: 0, dead: false, kx: 0, kz: 0 });
+    this.enemies.push({ kind, x: x!, z: z!, y: 0, vx: 0, vz: 0, hp, max: hp, r: K.r, yaw: 0, t: Math.random() * 10, flash: 0, spawn: 0, cd: rand(1.5, 3), acorn: 0, dead: false, kx: 0, kz: 0, spin: 0, spinV: 0, stun: 0, burn: 0, burnD: 0, burnT: 0 });
     this.fx.puff(x!, 0.3, z!, K.r * 1.2, 0xfff6ea, 0.4, 0.4);
   }
 
@@ -575,6 +738,16 @@ export class Game {
       const K = KINDS[e.kind];
       e.t += dt; e.flash = Math.max(0, e.flash - dt * 6);
       if (e.spawn < 1) { e.spawn = Math.min(1, e.spawn + dt * 2.2); continue; }
+      // a spin from the last hit, springing back
+      e.spinV += -e.spin * 60 * dt; e.spinV *= Math.exp(-dt * 7); e.spin += e.spinV * dt;
+      // chilli burn: a little damage every quarter second and a lick of flame
+      if (e.burn > 0) {
+        e.burn -= dt; e.burnT -= dt;
+        if (Math.random() < dt * 10) this.fx.puff(e.x + rand(-0.2, 0.2), e.y + e.r * 1.6, e.z + rand(-0.2, 0.2), 0.12, Math.random() < 0.5 ? 0xff7a2a : 0xffc83d, 0.3, 0.8);
+        if (e.burnT <= 0) { e.burnT = 0.25; this.damage(e, e.burnD * 0.25, 0, 0, true); if (e.dead) continue; }
+      }
+      // a stagger: the big ones stop dead for a moment after a heavy hit
+      if (e.stun > 0) { e.stun -= dt; e.x += e.kx * dt; e.z += e.kz * dt; e.kx *= Math.exp(-dt * 8); e.kz *= Math.exp(-dt * 8); continue; }
       let dx = this.px - e.x, dz = this.pz - e.z; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
       let sp = K.speed * (1 + (this.wave - 1) * 0.02);
       let mx = dx, mz = dz;
@@ -850,6 +1023,7 @@ export class Game {
     h.root.position.copy(old.position); h.root.rotation.copy(old.rotation);
     old.parent?.add(h.root); old.removeFromParent();
     this.hero = h;
+    h.setGun?.(this.held);
   }
 
   // ------------------------------------------------------------------ drawing and camera
@@ -865,7 +1039,8 @@ export class Game {
     const animDt = this.phase === 'play' ? dt : rawDt;
     H.update({ dt: animDt, speed: this.phase === 'menu' ? 0 : sp, moving: this.phase === 'play' && sp > 0.5 && this.roll < 0, roll: this.roll, hurt: Math.max(0, this.hurtT), fired: this.fired, lean: Math.max(-1, Math.min(1, side)), cheer: this.phase === 'won' || (this.endT >= 0 && this.hp > 0),
       twirl: this.phase === 'menu' && this.idleKind === 'twirl' ? this.idleT : -1, sniff: this.phase === 'menu' && this.idleKind === 'sniff' ? this.idleT : -1,
-      wave: this.phase === 'menu' ? this.helloT : -1, dazed: this.phase === 'over' && H.sits === true });
+      wave: this.phase === 'menu' ? this.helloT : -1, dazed: this.phase === 'over' && H.sits === true,
+      aimPitch: this.phase === 'play' ? this.aimPitch : 0, kick: this.heldKick, reload: this.reloadT, swap: this.swapT });
     if (this.stars.visible) {
       const t = performance.now() / 1000;
       this.stars.position.set(this.px, 1.55 + Math.sin(t * 2) * 0.04, this.pz);
@@ -885,7 +1060,7 @@ export class Game {
       const jig = e.flash * (0.6 + 0.4 * Math.sin(e.flash * 30));
       const sp2 = e.spawn < 1 ? 1 - Math.pow(1 - e.spawn, 3) * Math.cos(e.spawn * 9) * 0.9 : 1;
       const blink = ((e.t * 0.37 + e.max * 0.13) % 1) < 0.035 ? 0.12 : 1;
-      C.add({ kind: e.kind, x: e.x, y: e.y, z: e.z, yaw: e.yaw, sx: sp2 * (1 + pulse * 0.6 + jig * 0.22), sy: sp2 * (1 - pulse - jig * 0.28), flash: e.flash, blink });
+      C.add({ kind: e.kind, x: e.x, y: e.y, z: e.z, yaw: e.yaw + e.spin, sx: sp2 * (1 + pulse * 0.6 + jig * 0.22), sy: sp2 * (1 - pulse - jig * 0.28), flash: e.flash, blink });
     }
     if (this.phase === 'menu') {
       const t = performance.now() / 1000;
@@ -923,6 +1098,8 @@ export class Game {
       const pool = this.shotPools[s.kind];
       const ang = Math.atan2(s.vx, s.vz);
       if (s.kind === 'cork' || s.kind === 'rocket' || s.kind === 'seed') pool.add(s.x, s.y, s.z, 1, q.set(0, ang, 0));
+      else if (s.kind === 'champ') pool.add(s.x, s.y, s.z, s.s, q.set((s.age ?? 0) * 0, ang, this.time * 20));
+      else if (s.kind === 'chilli') { const k = Math.min(1, (s.age ?? 0) / 0.5); pool.add(s.x, s.y + k * 0.2, s.z, s.s * (1 + k * 2.2) * (1 - Math.max(0, s.life < 0.12 ? 1 - s.life / 0.12 : 0)), undefined, k < 0.3 ? 0xffe08a : k < 0.65 ? 0xff8a2a : 0xe8321e); }
       else if (s.kind === 'pea') pool.add(s.x, s.y, s.z, s.s);
       else if (s.kind === 'bubble') pool.add(s.x, s.y + Math.sin(s.life * 10) * 0.08, s.z, s.s * (1 + Math.sin(s.life * 14) * 0.05));
       else pool.add(s.x, s.y, s.z, s.s);
@@ -934,6 +1111,46 @@ export class Game {
       else if (s.kind === 'cork' && Math.random() < 0.45) this.fx.puff(s.x, s.y, s.z, 0.09, 0xfff6ea, 0.16, 0.05);
       else if (s.kind === 'pea' && Math.random() < 0.25) this.fx.puff(s.x, s.y, s.z, 0.06, 0xc8f5a8, 0.12, 0.02);
     }
+
+    // streaks behind the shots, in each gun's colour (0.6.0)
+    const st = this.streaks; st.begin();
+    const sv = new THREE.Vector3(), sq = new THREE.Quaternion(), fwd = new THREE.Vector3(0, 0, 1);
+    for (const s of this.shots) {
+      if (s.foe || s.kind === 'chilli' || s.kind === 'bubble') continue;
+      const sp = Math.hypot(s.vx, s.vz); if (sp < 1) continue;
+      const len = Math.min(s.kind === 'champ' ? 2.6 : 1.3, sp * 0.045), w = s.kind === 'champ' ? 0.22 : s.kind === 'rocket' ? 0.12 : s.kind === 'pea' ? 0.05 : 0.07;
+      sq.setFromUnitVectors(fwd, sv.set(s.vx / sp, 0, s.vz / sp));
+      st.add(s.x, s.y, s.z, sv.set(w, w, len), sq, s.kind === 'pea' ? 0xc8f5a8 : s.kind === 'seed' ? 0xf2e2c0 : s.kind === 'rocket' ? 0xffd08a : s.kind === 'champ' ? 0xfff6d8 : 0xfff2d8);
+    }
+    st.end();
+    // the static zapper's lightning: a thick yellow line with a white core
+    const bl = this.boltPool; bl.begin();
+    for (let i = this.bolts.length - 1; i >= 0; i--) {
+      const b = this.bolts[i]; b.t += rawDt;
+      if (b.t >= b.max) { this.bolts.splice(i, 1); continue; }
+      const fade = 1 - b.t / b.max;
+      for (let j = 1; j < b.pts.length; j++) {
+        const a = b.pts[j - 1], c = b.pts[j], d = a.distanceTo(c);
+        sq.setFromUnitVectors(fwd, sv.copy(c).sub(a).normalize());
+        bl.add(c.x, c.y, c.z, sv.set(b.w * fade * 1.8, b.w * fade * 1.8, d), sq, 0xffd84a);
+        bl.add(c.x, c.y, c.z, sv.set(b.w * fade * 0.7, b.w * fade * 0.7, d), sq, 0xffffff);
+      }
+    }
+    bl.end();
+    // health bars over critters that have been hurt
+    const hb = this.hpBg, hf = this.hpFg; hb.begin(); hf.begin();
+    const camQ = this.camera.quaternion, right = new THREE.Vector3(1, 0, 0).applyQuaternion(camQ);
+    if (this.phase === 'play' || this.phase === 'levelup' || this.phase === 'paused') for (const e of this.enemies) {
+      if (e.dead || e.spawn < 1 || e.hp >= e.max) continue;
+      const k = Math.max(0, e.hp / e.max), w = Math.max(0.6, e.r * 1.7), hgt = e.r >= 1 ? 0.16 : 0.12, y = e.y + e.r * 1.9 + 0.12;
+      hb.add(e.x, y, e.z, sv.set(w + 0.06, hgt + 0.05, 1), camQ);
+      const off = -(1 - k) * w / 2;
+      hf.add(e.x + right.x * off, y + right.y * off, e.z + right.z * off, sv.set(Math.max(0.001, w * k), hgt, 1), camQ, k > 0.5 ? 0x7ddb5a : k > 0.25 ? 0xffc83d : 0xff5a5a);
+    }
+    hb.end(); hf.end();
+    // the pickup ring under Biscuit, breathing gently, as wide as the crumb magnet
+    this.pickRing.visible = this.phase === 'play' || this.phase === 'levelup' || this.phase === 'paused';
+    if (this.pickRing.visible) { this.pickRing.position.set(this.px, 0.05, this.pz); this.pickRing.scale.setScalar(this.magnet * (1 + Math.sin(performance.now() / 300) * 0.02)); }
 
     // crumbs and berries
     const cp = this.crumbPool, bp = this.berryPool; cp.begin(); bp.begin();

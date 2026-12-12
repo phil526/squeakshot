@@ -9,7 +9,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { toon } from './toon';
-import { makePopper, type Hero, type MousePose } from './mouse';
+import { type Hero, type MousePose } from './mouse';
+import { makeGun } from './guns';
+import { outline } from './toon';
+import type { GunId } from '../data';
 
 const files = import.meta.glob('../../assets/models/biscuit.{glb,jpg}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const url = (ext: string) => Object.entries(files).find(([k]) => k.endsWith('.' + ext))?.[1];
@@ -147,10 +150,26 @@ export class TripoMouse implements Hero {
 
     // the popper sits against his tummy, under the big head
     this.gun.position.set(0, 0.33 * SIZE, 0.25 * SIZE);
-    this.gun.scale.setScalar(1);
-    makePopper(this.gun, this.muzzle);
     this.body.add(this.gun);
-    this.gun.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { const c = (m.material as THREE.MeshToonMaterial).clone(); const b0 = m.material as THREE.MeshToonMaterial; c.onBeforeCompile = b0.onBeforeCompile; c.customProgramCacheKey = b0.customProgramCacheKey; m.material = c; this.gunMats.push(c); } });
+    this.setGun('cork');
+  }
+
+  private hold: 'paw' | 'shoulder' = 'paw';
+  private model2: THREE.Group | null = null;
+  gunId: GunId = 'cork';
+  /** Put another gun in his paws: its own model, its own muzzle (0.6.0). */
+  setGun(id: GunId): void {
+    this.gunId = id;
+    if (this.model2) { this.gun.remove(this.model2); this.model2.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.outline) (m.material as THREE.Material).dispose(); }); }
+    const g = makeGun(id);
+    outline(g.group, 0.016);
+    this.model2 = g.group; this.hold = g.hold;
+    // bigger than life, so they read from the camera behind him (like the trailer's chunky guns)
+    g.group.scale.setScalar(g.hold === 'shoulder' ? 1.2 : 1.45);
+    this.gun.add(g.group);
+    this.muzzle = g.muzzle;
+    this.gunMats = [];
+    g.group.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.outline && (m.material as THREE.MeshToonMaterial).isMeshToonMaterial) { const b0 = m.material as THREE.MeshToonMaterial, c = b0.clone(); c.onBeforeCompile = b0.onBeforeCompile; c.customProgramCacheKey = b0.customProgramCacheKey; m.material = c; this.gunMats.push(c); } });
   }
 
   /** Turn bone `name` by `q`, given about the model's axes, on top of its rest pose. */
@@ -208,37 +227,54 @@ export class TripoMouse implements Hero {
       this.euler(`tail${i}`, (i === 0 ? -0.25 * mv : 0) + Math.sin(this.tailT - i * 0.8) * 0.12 * k, Math.sin(this.tailT * 0.8 - i * 0.9) * (0.25 + run * 0.2) * k, 0);
     }
 
-    // recoil, and the arms reach for the popper (or punch the air on a win)
-    if (p.fired) this.recoil = 1;
-    this.recoil = Math.max(0, this.recoil - dt * 9);
+    // recoil (as hard as the gun is heavy), and the arms reach for the gun (or punch the air on a win)
+    if (p.fired) this.recoil = Math.max(this.recoil, p.kick ?? 1);
+    this.recoil = Math.max(0, this.recoil - dt * (this.recoil > 1 ? 6 : 9));
+    const rc = Math.min(1.4, this.recoil);
+    const pitch = Math.max(0, Math.min(0.85, p.aimPitch ?? 0));
+    const rl = (p.reload ?? -1) >= 0 ? p.reload! : -1, swp = (p.swap ?? -1) >= 0 ? p.swap! : -1;
+    // reload: a twirl in the paw (a dip and lift for the big guns); swap: the new gun flips up, growing into his paws
+    const rlSpin = rl >= 0 ? (1 - Math.pow(1 - rl, 2.4)) * Math.PI * 2 : 0, rlDip = rl >= 0 ? Math.sin(rl * Math.PI) : 0;
+    const swSpin = swp >= 0 ? (1 - Math.pow(1 - swp, 2)) * Math.PI * 2 : 0;
+    this.gun.scale.setScalar(swp >= 0 ? 1 - 0.7 * Math.pow(1 - swp, 2) : 1);
+    const shoulder = this.hold === 'shoulder';
     if (p.cheer) {
       const hop = Math.abs(Math.sin(this.t * 7));
       this.body.position.y += hop * 0.25;
       this.gun.rotation.set(-1.3, 0, 0);
       this.point('armL', this.aim.set(0.45, 1, 0.1)); this.point('armR', this.aim.set(-0.35, 1, 0.15));
     } else if (p.dazed) {
-      // sat on the floor, arms limp, the popper dropped in his lap
+      // sat on the floor, arms limp, the gun dropped in his lap
       this.gun.rotation.set(0.2, 0.9, 1.4);
       this.point('armR', this.aim.set(-0.45, -1, 0.35)); this.point('armL', this.aim.set(0.45, -1, 0.35));
+    } else if (shoulder) {
+      // the big guns: held two-handed at his chest, tipped up at the target; a heavy shot rocks him back
+      this.gun.rotation.set(-pitch - rc * 0.22 - swSpin + rlDip * 0.7, 0, 0);
+      this.body.rotation.x -= rc * 0.09;
+      this.point('armR', this.aim.set(-0.25, -0.15 + pitch * 0.7 + rc * 0.15 - rlDip * 0.3, 1));
+      this.point('armL', this.aim.set(0.15, -0.05 + pitch * 0.7 + rc * 0.15 + rlDip * 0.5, 1));
     } else {
-      // his arms are short, so the popper sits in his right paw like a toy pistol, the left paw steadying it
+      // his arms are short, so a paw gun sits in his right paw like a toy pistol, the left paw steadying it
       const tw = (p.twirl ?? -1) >= 0 ? p.twirl! : -1;
       const spin = tw >= 0 ? (1 - Math.pow(1 - tw, 2.2)) * Math.PI * 4 : 0;
-      this.gun.rotation.set(-this.recoil * 0.3 - spin, 0.06, 0);
-      this.point('armR', this.aim.set(-0.12 - (tw >= 0 ? Math.sin(tw * Math.PI) * 0.25 : 0), -0.3 + this.recoil * 0.25 + (tw >= 0 ? Math.sin(tw * Math.PI) * 0.5 : 0), 1));
+      this.gun.rotation.set(-rc * 0.3 - spin - pitch - rlSpin - swSpin, 0.06, 0);
+      this.point('armR', this.aim.set(-0.12 - (tw >= 0 ? Math.sin(tw * Math.PI) * 0.25 : 0), -0.3 + pitch * 0.8 + rc * 0.25 - rlDip * 0.25 + (tw >= 0 ? Math.sin(tw * Math.PI) * 0.5 : 0), 1));
       if (hello > 0) this.point('armL', this.aim.set(0.5 + Math.sin(this.t * 14) * 0.35 * hello, 0.3 + hello * 0.9, 0.35));
-      else this.point('armL', this.aim.set(0.35, -0.3 + this.recoil * 0.15, 1));
+      else this.point('armL', this.aim.set(0.35 + rlDip * 0.1, -0.3 + pitch * 0.6 + rc * 0.15 + rlDip * 0.35, 1));
     }
     this.euler('handL', 0, 0, 0); this.euler('handR', 0, 0, 0);
-    // the popper follows the right paw (grip in the paw)
-    if (this.skin && this.pawVert >= 0) {
+    if (shoulder && !p.cheer && !p.dazed) {
+      // fixed at the chest on his right, under the big head, pulled back by the kick
+      this.gun.position.set(-0.115 * SIZE, 0.31 * SIZE, 0.13 * SIZE - rc * 0.05);
+    } else if (this.skin && this.pawVert >= 0) {
+      // a paw gun follows the right paw (grip in the paw)
       this.root.updateMatrixWorld(true);
       this.skin.skeleton.update();
       this.skin.getVertexPosition(this.pawVert, this.gunAt);
       this.skin.localToWorld(this.gunAt); this.body.worldToLocal(this.gunAt);
-      this.grip.set(0, -0.1, -0.05).applyEuler(this.gun.rotation);
+      this.grip.set(0, -0.1, -0.05).multiplyScalar((this.model2?.scale.x ?? 1) * this.gun.scale.x).applyEuler(this.gun.rotation);
       this.gun.position.copy(this.gunAt).sub(this.grip);
-      if (!p.cheer) this.gun.position.z -= this.recoil * 0.05;
+      if (!p.cheer) this.gun.position.z -= rc * 0.05;
     }
 
     // roll: tuck and turn once forwards about the middle of the body
