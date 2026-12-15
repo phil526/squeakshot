@@ -57,6 +57,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #8fd0f7; tou
 @keyframes bannerIn { 0% { opacity: 0; transform: scale(0.4); } 10% { opacity: 1; transform: scale(1.12); } 18% { transform: scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-20px); } }
 .hint { position: absolute; left: 50%; bottom: calc(max(16px, env(safe-area-inset-bottom)) + 70px); transform: translateX(-50%); background: rgba(58, 36, 24, 0.75); border-radius: 14px; padding: 8px 16px; font-size: 15px; letter-spacing: 0.04em; opacity: 0; transition: opacity 0.4s; text-align: center; max-width: 86vw; }
 .hint.on { opacity: 1; }
+.touching .hint { bottom: auto; top: 22%; max-width: 60vw; }
 .numbers { position: absolute; inset: 0; overflow: hidden; }
 .num { position: absolute; left: 0; top: 0; font-size: 22px; -webkit-text-stroke: 5px var(--ink); text-shadow: 0 2px 0 var(--ink); will-change: transform; }
 .num.crit { color: var(--gold); font-size: 30px; }
@@ -87,7 +88,20 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #8fd0f7; tou
 .tbtn { position: absolute; width: 112px; height: 112px; border: 0; padding: 0 0 12px; background: none; pointer-events: auto; touch-action: none; display: grid; place-items: center; font-size: 22px; font-weight: 700; color: #fff; paint-order: stroke fill; -webkit-text-stroke: 5px var(--ink); }
 .tbtn::before { content: ""; position: absolute; inset: -14% -12.5% -11%; background: url('../assets/ui/pp_ui_btn_round_red.webp') center / 100% 100% no-repeat; pointer-events: none; z-index: -1; }
 .tbtn.down::before { background-image: url('../assets/ui/pp_ui_btn_round_orange.webp'); transform: translateY(4px); }
-.tbtn.roll { right: max(28px, env(safe-area-inset-right)); bottom: max(34px, env(safe-area-inset-bottom)); z-index: 1; isolation: isolate; }
+.tbtn.roll { right: calc(max(28px, env(safe-area-inset-right)) + 150px); bottom: max(26px, env(safe-area-inset-bottom)); width: 92px; height: 92px; font-size: 18px; z-index: 1; isolation: isolate; }
+.tbtn.fire { right: max(28px, env(safe-area-inset-right)); bottom: max(40px, env(safe-area-inset-bottom)); width: 128px; height: 128px; font-size: 24px; z-index: 1; isolation: isolate; }
+.tbtn.fire::before { background-image: url('../assets/ui/pp_ui_btn_round_yellow.webp'); }
+.tbtn.fire.down::before { background-image: url('../assets/ui/pp_ui_btn_round_orange.webp'); }
+/* 0.9.0 crosshair: a cream ring with four ticks; pink and pulled in when it is on a critter */
+.cross { position: absolute; left: 0; top: 0; width: 0; height: 0; display: none; pointer-events: none; z-index: 3; }
+.cross.on { display: block; }
+.cross b { position: absolute; left: -15px; top: -15px; width: 30px; height: 30px; border-radius: 50%; border: 3px solid #fff8e6; box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--ink); transition: transform 0.1s, border-color 0.1s; }
+.cross i { position: absolute; background: #fff8e6; border: 2px solid var(--ink); border-radius: 3px; transition: transform 0.1s, background 0.1s; }
+.cross i.t, .cross i.b { left: -3px; width: 6px; height: 12px; } .cross i.t { top: -30px; } .cross i.b { top: 18px; }
+.cross i.l, .cross i.r { top: -3px; width: 12px; height: 6px; } .cross i.l { left: -30px; } .cross i.r { left: 18px; }
+.cross.lock b { border-color: #ff6b9a; transform: scale(0.8); }
+.cross.lock i { background: #ff6b9a; }
+.cross.lock i.t { transform: translateY(6px); } .cross.lock i.b { transform: translateY(-6px); } .cross.lock i.l { transform: translateX(6px); } .cross.lock i.r { transform: translateX(-6px); }
 .turnhint { position: absolute; right: 18%; top: 44%; font-size: 13px; letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.55); animation: fadeAway 6s forwards; }
 @keyframes fadeAway { 70% { opacity: 1; } 100% { opacity: 0; } }
 

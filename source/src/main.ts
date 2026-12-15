@@ -58,7 +58,7 @@ post.setArea(firstArea, true);
 if (!Q.has('codemouse')) void loadTripoMouse().then(h => { if (h) game.setHero(h); });
 ui.loadArea = k => { world.build(k); game.setArea(k); post.setArea(k, true); try { localStorage.setItem('squeakshot.area', k); } catch { /* ignore */ } };
 ui.apply();
-input.attachDrag(renderer.domElement);
+input.attachAim(renderer.domElement);
 input.onGesture = () => audio.unlock();
 input.onPause = () => ui.onPause();
 input.onDevice = () => {};

@@ -23,7 +23,7 @@ const CANDY = ['#ff5a7a', '#ffc83d', '#7ddb8a', '#4fb2f0', '#9c7be8', '#ff9a5c']
 export const ARCADE = /^(phil526\.github\.io|(www\.)?trocaderoarcade\.com)$/.test(location.hostname) || /[?&]arcade\b/.test(location.search);
 export function goToArcade(): void { setTimeout(() => { location.href = 'https://phil526.github.io/'; }, 200); }
 
-export interface Settings { sound: number; music: number; vibration: boolean; touch: 'joystick' | 'dpad'; autoCam: boolean; numbers: boolean }
+export interface Settings { sound: number; music: number; vibration: boolean; touch: 'joystick' | 'dpad'; autoCam: boolean; numbers: boolean; aimSpeed?: number }
 const DEFAULTS: Settings = { sound: 8, music: 6, vibration: true, touch: 'joystick', autoCam: true, numbers: true };
 
 const h = (tag: string, cls = '', html = ''): HTMLElement => { const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e; };
@@ -41,6 +41,7 @@ export class UI {
   private numbersEl = h('div', 'numbers');
   private touchEl = h('div', 'touch');
   private hintEl = h('div', 'hint');
+  private crossEl = h('div', 'cross', '<i class="t"></i><i class="r"></i><i class="b"></i><i class="l"></i><b></b>');
   private menuEl = h('div', 'menu');
   private nums: Num[] = []; private numFree: HTMLElement[] = [];
   private focusList: HTMLElement[] = []; private focusI = 0;
@@ -54,7 +55,7 @@ export class UI {
     parent.append(this.root);
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem('squeakshot.settings') || '{}')); } catch { /* ignore */ }
     this.buildHud();
-    this.root.append(this.numbersEl, this.hazeEl, this.hud, this.bossEl, this.bannerEl, this.touchEl, this.hintEl, this.menuEl);
+    this.root.append(this.numbersEl, this.hazeEl, this.hud, this.bossEl, this.bannerEl, this.crossEl, this.touchEl, this.hintEl, this.menuEl);
     this.buildTouch();
     this.apply();
     input.onNav = d => this.nav(d);
@@ -68,6 +69,7 @@ export class UI {
     this.input.vibrate = s.vibration;
     this.touchEl.classList.toggle('dpad', s.touch === 'dpad');
     if (this.game) { this.game.autoCam = s.autoCam ? 1 : 0; this.game.showNumbers = s.numbers; }
+    this.input.sens = [0.6, 0.8, 1, 1.25, 1.6][s.aimSpeed ?? 2];
   }
 
   // ---------------------------------------------------------------- HUD
@@ -250,6 +252,14 @@ export class UI {
     }
     const playing = this.game.phase === 'play';
     if (playing) this.updateHud();
+    // the crosshair sits on the aim point; pink and tight when it is on a critter
+    const showX = playing && this.game.introBusy() === false;
+    this.crossEl.classList.toggle('on', showX);
+    if (showX) {
+      this.v.copy(this.game.aimPoint).project(this.camera);
+      this.crossEl.style.transform = `translate(${(this.v.x * 0.5 + 0.5) * w}px, ${(-this.v.y * 0.5 + 0.5) * hgt}px)`;
+      this.crossEl.classList.toggle('lock', this.game.aimLock);
+    }
     const touch = (this.input.touchSeen || matchMedia('(pointer: coarse)').matches) && !this.input.padActive;
     this.touchEl.classList.toggle('on', playing && touch);
     this.root.classList.toggle('touching', touch);
@@ -263,8 +273,15 @@ export class UI {
     const stick = h('div', 'stick', '<div class="base"></div><div class="knob"></div>');
     const dpad = h('div', 'dpad-cross', '<div class="arm l"><i></i></div><div class="arm r"><i></i></div><div class="arm u"><i></i></div><div class="arm d"><i></i></div><div class="hub"></div>');
     const roll = h('button', 'tbtn roll', 'ROLL');
-    const turn = h('div', 'turnhint', '◀ DRAG HERE TO TURN ▶');
-    el.append(stick, dpad, roll, turn);
+    const fire = h('button', 'tbtn fire', 'FIRE');
+    const turn = h('div', 'turnhint', '◀ HOLD FIRE AND DRAG TO AIM ▶');
+    el.append(stick, dpad, roll, fire, turn);
+    // FIRE: hold to shoot, and drag the same finger to aim
+    let fid = -1, fx0 = 0;
+    fire.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); fid = e.pointerId; fx0 = e.clientX; try { fire.setPointerCapture(fid); } catch { /* ignore */ } fire.classList.add('down'); this.input.touchFire = true; this.input.onGesture(); });
+    fire.addEventListener('pointermove', e => { if (e.pointerId !== fid) return; this.input.addTurn(-(e.clientX - fx0) * 0.0085); fx0 = e.clientX; });
+    const fUp = (e: PointerEvent) => { if (e.pointerId !== fid) return; fid = -1; fire.classList.remove('down'); this.input.touchFire = false; };
+    fire.addEventListener('pointerup', fUp); fire.addEventListener('pointercancel', fUp);
     const knob = stick.querySelector('.knob') as HTMLElement;
     let sid = -1, sx = 0, sy = 0;
     stick.addEventListener('pointerdown', e => { sid = e.pointerId; const r = stick.getBoundingClientRect(); sx = r.left + r.width / 2; sy = r.top + r.height / 2; stick.setPointerCapture(e.pointerId); e.preventDefault(); e.stopPropagation(); move(e); });
@@ -468,9 +485,9 @@ export class UI {
     this.game.start();
     this.apply();
     this.banner('GET READY!', this.game.A.name.toUpperCase());
-    const t = this.input.padActive ? 'LEFT STICK RUN · RIGHT STICK TURN · Ⓐ ROLL · YOUR GUNS FIRE BY THEMSELVES'
-      : (this.input.touchSeen || matchMedia('(pointer: coarse)').matches) ? 'STICK TO RUN · DRAG ON THE RIGHT TO TURN · ROLL TO DODGE · GUNS FIRE BY THEMSELVES'
-      : 'WASD RUN · Q / E OR DRAG TO TURN · SPACE ROLL · YOUR GUNS FIRE BY THEMSELVES';
+    const t = this.input.padActive || IS_XBOX ? 'LEFT STICK RUN · RIGHT STICK AIM · RT SHOOT · Ⓐ ROLL'
+      : (this.input.touchSeen || matchMedia('(pointer: coarse)').matches) ? 'STICK TO RUN · HOLD FIRE AND DRAG TO AIM · ROLL TO DODGE'
+      : 'WASD RUN · MOUSE AIM · CLICK TO SHOOT · SPACE ROLL';
     this.hint(t, 6000);
   }
 
@@ -538,13 +555,13 @@ export class UI {
     const el = h('div', 'panel how');
     el.append(h('h2', '', 'HOW TO PLAY'));
     el.append(h('div', 'rows', `
-      <div><b>Run</b> about the meadow. Your guns <b>aim and fire by themselves</b> at the nearest critter.</div>
+      <div><b>Aim</b> with the crosshair and <b>shoot</b>: every gun you carry fires where you aim. It turns pink when it's on a critter. Red arrows at your feet point at critters sneaking up behind.</div>
       <div><b>Roll</b> to dodge: you can't be hurt mid-roll, even by Sir Wobblesworth's shock rings.</div>
       <div><b>Cheese crumbs</b> fill your level bar. Each level, pick one of three cards: a <b>new gun</b>, a <b>gun upgrade</b> or a <b>perk</b>. Up to six guns at once.</div>
       <div>Strawberries heal. Survive <b>ten waves</b>; the last is the area's boss. Clear an area and Biscuit chases the critters on: up to the front door, through the house and down to the basement.</div>
-      <div class="keys"><b>Keyboard</b> WASD or arrows run · Q / E or mouse drag turn · Space roll · Esc pause</div>
-      <div class="keys"><b>Controller</b> left stick run · right stick turn · A (or RB / RT) roll · Menu pause</div>
-      <div class="keys"><b>Touch</b> stick (or D-pad) run · drag on the right to turn · ROLL button</div>`));
+      <div class="keys"><b>Mouse + keyboard</b> WASD run · mouse aims (click the game to lock it, Esc frees it) · hold left click (or J) to shoot · Space roll · Q / E turn</div>
+      <div class="keys"><b>Controller</b> left stick run · right stick aim · RT (or X) shoot · A (or LB / RB) roll · Menu pause</div>
+      <div class="keys"><b>Touch</b> stick (or D-pad) run · hold FIRE and drag it to aim (or drag on the right) · ROLL button</div>`));
     el.append(this.btn('BACK', back));
     this.open('how', el, back);
   }
@@ -567,7 +584,8 @@ export class UI {
     opt('Music', ...lvl('music'));
     opt('Vibration', () => st.vibration ? 'ON' : 'OFF', () => { st.vibration = !st.vibration; });
     opt('Touch controls', () => st.touch === 'joystick' ? 'JOYSTICK' : 'D-PAD', () => { st.touch = st.touch === 'joystick' ? 'dpad' : 'joystick'; });
-    opt('Camera follows turns', () => st.autoCam ? 'ON' : 'OFF', () => { st.autoCam = !st.autoCam; });
+    opt('Aim speed', () => ['SLOWEST', 'SLOW', 'NORMAL', 'FAST', 'FASTEST'][st.aimSpeed ?? 2], () => { st.aimSpeed = ((st.aimSpeed ?? 2) + 1) % 5; });
+    opt('Aim help', () => st.autoCam ? 'ON' : 'OFF', () => { st.autoCam = !st.autoCam; });
     opt('Damage numbers', () => st.numbers ? 'ON' : 'OFF', () => { st.numbers = !st.numbers; });
     el.append(grid);
     el.append(this.btn('BACK', back));

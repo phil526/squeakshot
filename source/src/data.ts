@@ -56,7 +56,7 @@ export type GunId = 'cork' | 'pea' | 'seed' | 'bubble' | 'rocket' | 'acorn' | 'c
 /** mag = shots before a reload, reload = seconds; kick = how hard it shoves (recoil, camera); hold = how Biscuit carries it (0.6.0) */
 export interface GunDef { name: string; blurb: string; rate: number; dmg: number; speed: number; range: number; colour: string; mag: number; reload: number; kick: number; hold: 'paw' | 'shoulder' | 'none' }
 export const GUNS: Record<GunId, GunDef> = {
-  cork:   { name: 'Cork Popper',   blurb: 'Pops a cork at the nearest critter.',          rate: 2.4, dmg: 11, speed: 26, range: 17, colour: '#ffc53d', mag: 8,  reload: 0.6, kick: 1,    hold: 'paw' },
+  cork:   { name: 'Cork Popper',   blurb: 'Pops a cork wherever you aim.',          rate: 2.4, dmg: 11, speed: 26, range: 17, colour: '#ffc53d', mag: 8,  reload: 0.6, kick: 1,    hold: 'paw' },
   pea:    { name: 'Pea Shooter',   blurb: 'A rapid stream of springy peas.',               rate: 8,   dmg: 3.6, speed: 30, range: 15, colour: '#7bd45a', mag: 48, reload: 0.8, kick: 0.35, hold: 'paw' },
   seed:   { name: 'Seed Scatter',  blurb: 'A close-range spray of five sunflower seeds.',  rate: 1.2, dmg: 6,  speed: 22, range: 9,  colour: '#b07a48', mag: 5,  reload: 0.7, kick: 1.3,  hold: 'paw' },
   bubble: { name: 'Bubble Wand',   blurb: 'Big slow bubbles that burst through critters.', rate: 1.3, dmg: 9,  speed: 11, range: 16, colour: '#8fd8ff', mag: 6,  reload: 0.7, kick: 0.5,  hold: 'paw' },
