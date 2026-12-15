@@ -1,17 +1,18 @@
-// Keyboard, mouse, touch and controller, turned into a few things: a move direction, a camera turn, ROLL and pause,
+// Keyboard, mouse, touch and controller, turned into a few things: a move direction, an aim turn, SHOOT, ROLL and pause,
 // plus menu moves. Built on Sloggers' input (from Powder Panic and RUSH HOUR), including the Edge-on-Xbox handling:
 // the controller can arrive as "Gamepad..." keys, and B is the browser's Back button.
 
 export type PadNav = 'up' | 'down' | 'left' | 'right' | 'accept' | 'back';
-export type Action = 'up' | 'down' | 'left' | 'right' | 'turnL' | 'turnR' | 'roll' | 'pause';
+export type Action = 'up' | 'down' | 'left' | 'right' | 'turnL' | 'turnR' | 'fire' | 'roll' | 'pause';
 
 export const ACTIONS: { id: Action; label: string }[] = [
   { id: 'up', label: 'Run forward' },
   { id: 'down', label: 'Run back' },
   { id: 'left', label: 'Run left' },
   { id: 'right', label: 'Run right' },
-  { id: 'turnL', label: 'Turn camera left' },
-  { id: 'turnR', label: 'Turn camera right' },
+  { id: 'turnL', label: 'Aim left' },
+  { id: 'turnR', label: 'Aim right' },
+  { id: 'fire', label: 'Shoot' },
   { id: 'roll', label: 'Roll' },
   { id: 'pause', label: 'Pause' },
 ];
@@ -19,7 +20,7 @@ export const ACTIONS: { id: Action; label: string }[] = [
 export type Bindings = Record<Action, string[]>;
 export const DEFAULT_BINDINGS: Bindings = {
   up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
-  turnL: ['KeyQ'], turnR: ['KeyE'],
+  turnL: ['KeyQ'], turnR: ['KeyE'], fire: ['KeyJ', 'KeyF'],
   roll: ['Space', 'ShiftLeft', 'ShiftRight', 'KeyK'],
   pause: ['Escape', 'KeyP'],
 };
@@ -48,8 +49,12 @@ export class Input {
   padActive = false; padSeen = false; touchSeen = false;
   /** Touch move from the on-screen stick or D-pad, -1..1 (x right, y forward). */
   touchX = 0; touchY = 0;
-  /** Camera turn gathered from mouse or finger drags since the last read (radians). */
+  /** Aim turn gathered from mouse or finger drags since the last read (radians). */
   private dragTurn = 0;
+  /** 0.9.0 aim and shoot: the trigger held by mouse, touch FIRE button or controller; mouse look sensitivity */
+  mouseFire = false; touchFire = false; private padFire = false; sens = 1;
+  /** true while the mouse is pointer-locked to the game view (mouse look) */
+  locked = false;
   vibrate = true;
 
   private held = new Set<string>();
@@ -75,19 +80,37 @@ export class Input {
     }
   }
 
-  /** Drag on the game view (mouse button held, or a finger on the right half) to turn the camera. */
-  attachDrag(el: HTMLElement): void {
+  /** Aiming on the game view. Mouse: click locks the pointer for mouse look and holds the trigger while the button is
+   *  down; where the page can't lock the pointer, dragging with the button held aims instead. Touch: drag on the right. */
+  attachAim(el: HTMLElement): void {
     let id = -1, lx = 0;
     el.addEventListener('pointerdown', e => {
       if (!this.enabled) return;
-      if (e.pointerType === 'touch' && e.clientX < innerWidth * 0.4) return;
+      if (e.pointerType === 'mouse') {
+        if (e.button !== 0) return;
+        this.mouseFire = true;
+        if (!this.locked) { try { const r = (el.requestPointerLock as unknown as () => Promise<void> | void)?.call(el); if (r && typeof (r as Promise<void>).catch === 'function') (r as Promise<void>).catch(() => {}); } catch { /* not allowed here */ } }
+      } else if (e.clientX < innerWidth * 0.4) return;
       id = e.pointerId; lx = e.clientX; try { el.setPointerCapture(id); } catch { /* ignore */ }
     });
-    el.addEventListener('pointermove', e => { if (e.pointerId !== id) return; this.dragTurn -= (e.clientX - lx) * (e.pointerType === 'touch' ? 0.009 : 0.006); lx = e.clientX; });
-    const end = (e: PointerEvent) => { if (e.pointerId === id) id = -1; };
+    el.addEventListener('pointermove', e => {
+      if (this.locked && e.pointerType === 'mouse') { if (this.enabled && Math.abs(e.movementX) < 250) this.dragTurn -= e.movementX * 0.0024 * this.sens; return; }  // big jumps are browser glitches right after the lock
+      if (e.pointerId !== id) return;
+      this.dragTurn -= (e.clientX - lx) * (e.pointerType === 'touch' ? 0.009 : 0.006) * this.sens; lx = e.clientX;
+    });
+    const end = (e: PointerEvent) => { if (e.pointerType === 'mouse') this.mouseFire = false; if (e.pointerId === id) id = -1; };
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+    window.addEventListener('mouseup', e => { if (e.button === 0) this.mouseFire = false; });
     el.addEventListener('contextmenu', e => e.preventDefault());
+    document.addEventListener('pointerlockchange', () => {
+      const was = this.locked;
+      this.locked = document.pointerLockElement === el;
+      if (was && !this.locked) { this.mouseFire = false; if (this.enabled) this.onPause(); }
+    });
   }
+
+  /** A finger dragging the FIRE button aims too. */
+  addTurn(r: number): void { this.dragTurn += r * this.sens; }
 
   private notPad(): void { if (this.padActive) { this.padActive = false; this.onDevice(); } }
 
@@ -126,7 +149,8 @@ export class Input {
       if (key === 'GamepadRightThumbstickLeft') { this.held.add('pad-turnL'); setTimeout(() => this.held.delete('pad-turnL'), 260); }
       if (key === 'GamepadRightThumbstickRight') { this.held.add('pad-turnR'); setTimeout(() => this.held.delete('pad-turnR'), 260); }
       if (repeat) return;
-      if (key === 'GamepadA' || key === 'GamepadRightShoulder' || key === 'GamepadRightTrigger' || key === 'GamepadX') this.rollEdge = true;
+      if (key === 'GamepadRightTrigger' || key === 'GamepadX') { this.held.add(key); return; }
+      if (key === 'GamepadA' || key === 'GamepadRightShoulder' || key === 'GamepadLeftShoulder') this.rollEdge = true;
       else if (key === 'GamepadMenu' || key === 'GamepadY') this.onPause();
       return;
     }
@@ -158,7 +182,8 @@ export class Input {
   /** Read the controller once a frame. */
   poll(now: number): void {
     const pad = this.firstPad();
-    if (!pad) { this.padMove.x = this.padMove.y = 0; this.padTurn = 0; this.padWas.length = 0; return; }
+    if (!this.enabled && this.locked) { try { document.exitPointerLock(); } catch { /* ignore */ } }
+    if (!pad) { this.padMove.x = this.padMove.y = 0; this.padTurn = 0; this.padFire = false; this.padWas.length = 0; return; }
     const down = (i: number) => { const b = pad.buttons[i]; return !!b && (b.pressed || b.value > 0.5); };
     const was = this.padWas;
     const hit = (i: number) => down(i) && !was[i];
@@ -166,7 +191,9 @@ export class Input {
     const dz = (v: number, d = 0.2) => Math.abs(v) < d ? 0 : (v - Math.sign(v) * d) / (1 - d);
     this.padMove.x = Math.max(-1, Math.min(1, dz(ax) + (down(PAD.right) ? 1 : 0) - (down(PAD.left) ? 1 : 0)));
     this.padMove.y = Math.max(-1, Math.min(1, -dz(ay) + (down(PAD.up) ? 1 : 0) - (down(PAD.down) ? 1 : 0)));
-    this.padTurn = -dz(rx, 0.25);
+    // aiming wants fine control near the middle of the stick and a fast whip at the edge
+    const tr = dz(rx, 0.18); this.padTurn = -Math.sign(tr) * Math.pow(Math.abs(tr), 1.7) * 1.45;
+    this.padFire = down(PAD.rt) || down(PAD.x);
     const lean = (v: number, h: boolean) => v > (h ? 0.35 : 0.6);
     const d = this.padDir;
     const next = { left: down(PAD.left) || lean(-ax, d.left), right: down(PAD.right) || lean(ax, d.right), up: down(PAD.up) || lean(-ay, d.up), down: down(PAD.down) || lean(ay, d.down) };
@@ -180,7 +207,7 @@ export class Input {
       if (this.captureKey) {
         if (hit(PAD.b)) { act(); const fn = this.captureKey; this.captureKey = null; fn('Escape'); }
       } else if (this.enabled) {
-        if (hit(PAD.a) || hit(PAD.rb) || hit(PAD.rt) || hit(PAD.x) || hit(PAD.lb)) { this.rollEdge = true; act(); }
+        if (hit(PAD.a) || hit(PAD.rb) || hit(PAD.lb) || hit(PAD.lt)) { this.rollEdge = true; act(); }
         if (hit(PAD.menu) || hit(PAD.y) || (down(PAD.ls) && down(PAD.rs) && (hit(PAD.ls) || hit(PAD.rs)))) { act(); this.onPause(); }
       } else {
         let go: PadNav | '' = '';
@@ -213,12 +240,19 @@ export class Input {
     return { x, y };
   }
 
-  /** Camera turn this frame: a rate from keys/stick (radians per second) and a one-off amount from drags. */
+  /** Aim turn this frame: a rate from keys/stick (radians per second) and a one-off amount from drags and mouse look. */
   turn(dt: number): number {
-    const rate = ((this.key('turnL') ? 1 : 0) - (this.key('turnR') ? 1 : 0) + this.padTurn) * 2.4;
+    const rate = ((this.key('turnL') ? 1 : 0) - (this.key('turnR') ? 1 : 0)) * 2.4 + this.padTurn * 2.6 * this.sens;
     const d = this.dragTurn; this.dragTurn = 0;
     return rate * dt + d;
   }
+
+  /** Is the trigger held (mouse button, J/F, touch FIRE, controller RT or X)? */
+  fire(): boolean { return this.enabled && (this.mouseFire || this.touchFire || this.padFire || this.key('fire') || this.held.has('GamepadRightTrigger') || this.held.has('GamepadX')); }
+  /** How much aim help suits the device in use: controller and touch get more than the mouse. */
+  assist(): number { return this.padActive ? 1 : this.touchSeen && !this.locked ? 1 : 0.35; }
+  /** The stick is being used to aim right now (for aim help). */
+  aiming(): boolean { return Math.abs(this.padTurn) > 0.02; }
 
   takeRoll(): boolean { const r = this.rollEdge; this.rollEdge = false; return r; }
 }

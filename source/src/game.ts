@@ -27,6 +27,8 @@ interface Drop { kind: 'pot' | 'apple' | 'cherry' | 'block'; sx: number; sz: num
 interface Tele { kind: 'circle' | 'line'; x: number; z: number; r: number; x2: number; z2: number; t: number; max: number; fire?: () => void; follow?: boolean; col?: number; drop?: Drop }
 interface Zone { kind: 'hob' | 'drain' | 'vent'; x: number; z: number; r: number; x2: number; z2: number; t: number; max: number; tick: number; bossHit: boolean }
 interface Kid { root: THREE.Object3D; jelly: THREE.Object3D; x: number; z: number; y: number; vy: number; hp: number; max: number; r: number; s: number; t: number; decoy: boolean; dead: boolean }
+/** something to shoot at: a critter (e), a boss clone or decoy (k), the boss (neither), or empty air along the aim (free) */
+type Tgt = { x: number; z: number; y: number; e: Enemy | null; k?: Kid; free?: boolean };
 interface Crumb { x: number; z: number; y: number; v: number; t: number; pull: boolean; berry: boolean; vy: number }
 export interface Gun { id: GunId; lv: number; cd: number; ammo: number; rl: number }
 export interface Card { type: 'gun' | 'perk'; id: GunId | PerkId; lv: number; name: string; text: string; isNew: boolean }
@@ -95,7 +97,9 @@ export class Game {
   wave = 0; waveT = 0; queue: Kind[] = []; spawnEvery = 1; spawnT = 0; breather = 0;
   bossOn = false; bossHp = 0; bossX = 0; bossZ = -14; bossY = 0; bossState = 'idle'; bossT = 0; bossFlash = 0; bossVy = 0; bossTx = 0; bossTz = 0; bossMove = 0; bossSquash = 0; bossYaw = 0;
   // camera
-  camYaw = 0; camShake = 0; autoCam = 1; slowMo = 1; slowT = 0;
+  camYaw = 0; camShake = 0; autoCam = 1;
+  /** 0.9.0 aim and shoot: where Biscuit aims (= the camera's forward), what the crosshair is on, the trigger */
+  aimYaw = 0; aimPoint = new THREE.Vector3(); aimLock = false; private lock: Tgt | null = null; private trigger = false; slowMo = 1; slowT = 0;
   /** a split-second freeze on big hits (hit-stop), and the gun's push on the camera */
   hitStop = 0; camKick = 0;
   private stepDist = 0; private stepSide = 1;
@@ -129,7 +133,7 @@ export class Game {
   private scorches: { x: number; z: number; t: number }[] = [];
   private sun = { x: 0, z: 0, on: false, k: 0, snd: 0, burn: 0 };
   private windN = 0;
-  private minePool!: Pool; private walkerPool!: Pool; private truckPool!: Pool; private scorchPool!: Pool; private beam!: THREE.Mesh; private sunSpot = new THREE.Group();
+  private minePool!: Pool; private walkerPool!: Pool; private truckPool!: Pool; private scorchPool!: Pool; private beam!: THREE.Mesh; private sunSpot = new THREE.Group(); private threatPool!: Pool;
   // 0.7.0 boss fights
   bossPhase = 1; private bossLast = ''; private bossN = 0; private bossDx = 0; private bossDz = 0; private bossLen = 0; private bossRun = 0;
   private bossWin = 0; private bossHide = false; private bossSpin = 0; private bossTip = 0; private bossLance = 0; bossShield = 0; private bossShieldMax = 1;
@@ -483,7 +487,20 @@ export class Game {
     if (Q.has('bot')) { const a = this.time * 0.6; dx = Math.cos(a); dz = Math.sin(a); }
     const mag = Math.min(1, Math.hypot(dx, dz));
     this.camYaw += inp.turn(dt);
-    if (this.endT < 0) this.camYaw -= m.x * 0.85 * dt * this.autoCam * (m.y < -0.3 ? 0.3 : 1);
+    // ---- aim: Biscuit aims where the camera looks; the crosshair settles on whatever sits on that line
+    if (Q.has('bot')) { const b = this.nearest(this.px, this.pz, 20); if (b) this.camYaw += wrap(Math.atan2(b.x - this.px, b.z - this.pz) + Math.PI - this.camYaw) * Math.min(1, dt * 8); }
+    this.aimYaw = this.camYaw + Math.PI;
+    const help = inp.assist() * this.autoCam;
+    this.lock = this.aimAt(22, 0.04 + 0.1 * help);
+    // aim help on controller and touch: a gentle pull onto the critter under the crosshair while aiming or shooting
+    if (this.lock && help >= 1 && (inp.aiming() || inp.fire() || mag > 0.1)) {
+      const off = wrap(Math.atan2(this.lock.x - this.px, this.lock.z - this.pz) - this.aimYaw);
+      this.camYaw += off * Math.min(1, dt * 5); this.aimYaw = this.camYaw + Math.PI;
+    }
+    this.trigger = inp.fire() || Q.has('bot');
+    this.aimLock = !!this.lock;
+    if (this.lock) this.aimPoint.set(this.lock.x, this.lock.y, this.lock.z);
+    else this.aimPoint.set(this.px + Math.sin(this.aimYaw) * 9, 0.8, this.pz + Math.cos(this.aimYaw) * 9);
     this.rollCd -= dt;
     if (inp.takeRoll() && this.rollCd <= 0 && this.roll < 0) {
       const l = Math.hypot(dx, dz);
@@ -517,12 +534,9 @@ export class Game {
     }
     this.inv -= dt; this.hurtT -= dt;
 
-    // ---- facing: at the target when shooting, else where we run
-    const tgt = this.nearest(this.px, this.pz, 18, true);
-    let want = this.facing;
-    if (tgt) want = Math.atan2(tgt.x - this.px, tgt.z - this.pz);
-    else if (mag > 0.1) want = Math.atan2(dx, dz);
-    this.facing += wrap(want - this.facing) * (1 - Math.exp(-dt * 14));
+    // ---- facing: always where he aims (he strafes when running sideways)
+    const tgt = this.lock;
+    this.facing += wrap(this.aimYaw - this.facing) * (1 - Math.exp(-dt * 22));
     // the gun tips up at a tall target (the boss), and the swap and reload animations run on
     const pitchWant = tgt ? Math.atan2(Math.max(0, tgt.y - 0.75), Math.max(1.5, Math.hypot(tgt.x - this.px, tgt.z - this.pz))) : 0;
     this.aimPitch += (pitchWant - this.aimPitch) * (1 - Math.exp(-dt * 10));
@@ -579,6 +593,26 @@ export class Game {
     return best ? { x: best.x, z: best.z, y: best.y + best.r * 0.8, e: best } : null;
   }
 
+  /** What the crosshair is on: the critter, clone or boss nearest the aim line within `cone` radians (wider for big ones). */
+  private aimAt(range: number, cone: number): Tgt | null {
+    let best: Tgt | null = null, bs = 1e9;
+    const a0 = this.aimYaw;
+    const test = (x: number, z: number, r: number, mk: () => Tgt) => {
+      const dx = x - this.px, dz = z - this.pz, d = Math.hypot(dx, dz);
+      if (d - r > range || d < 0.05) return;
+      const off = Math.abs(wrap(Math.atan2(dx, dz) - a0));
+      if (off > cone + Math.atan2(r * 0.85, d)) return;
+      const sc = off * 6 + d * 0.05;
+      if (sc < bs) { bs = sc; best = mk(); }
+    };
+    for (const e of this.enemies) if (!e.dead && e.spawn >= 1) test(e.x, e.z, e.r, () => ({ x: e.x, z: e.z, y: e.y + e.r * 0.8, e }));
+    for (const k of this.kids) if (!k.dead) test(k.x, k.z, k.r * 0.6, () => ({ x: k.x, z: k.z, y: k.y + 2.6 * k.s, e: null, k }));
+    if (this.bossOn && this.bossHp > 0 && !this.bossHide) test(this.bossX, this.bossZ, this.bossR * this.bossScale() * 0.8, () => ({ x: this.bossX, z: this.bossZ, y: this.bossY + 2.6, e: null }));
+    return best;
+  }
+  /** Empty air straight down the aim, `range` away. */
+  private freeAim(range: number): Tgt { return { x: this.px + Math.sin(this.aimYaw) * range, z: this.pz + Math.cos(this.aimYaw) * range, y: 0.75, e: null, free: true }; }
+
   private shoot(kind: GunId, ang: number, dmg: number, speed: number, range: number, o: Partial<Shot> = {}): void {
     const sx = this.px + Math.sin(this.facing) * 0.55, sz = this.pz + Math.cos(this.facing) * 0.55;
     const life = range / speed;
@@ -588,7 +622,7 @@ export class Game {
   private updateGuns(dt: number): void {
     this.fired = false;
     // a second zap from a level 5 static zapper, a beat after the first
-    for (let i = this.zapAgain.length - 1; i >= 0; i--) { const z = this.zapAgain[i]; z.t -= dt; if (z.t <= 0) { this.zapAgain.splice(i, 1); const t = this.nearest(this.px, this.pz, GUNS.zap.range, true); if (t) this.zap(t, z.lv); } }
+    for (let i = this.zapAgain.length - 1; i >= 0; i--) { const z = this.zapAgain[i]; z.t -= dt; if (z.t <= 0) { this.zapAgain.splice(i, 1); const t = this.aimAt(GUNS.zap.range, 0.3); if (t) this.zap(t, z.lv); } }
     for (const g of this.guns) {
       const G = GUNS[g.id], L = g.lv;
       if (g.id === 'acorn' || g.id === 'cushion' || g.id === 'windup') continue;
@@ -596,12 +630,15 @@ export class Game {
       if (g.rl > 0) { g.rl -= dt * this.rateMult; if (g.rl <= 0) { g.rl = 0; g.ammo = magOf(g.id, L); } continue; }
       g.cd -= dt * this.rateMult * 1.12;
       if (g.cd > 0) continue;
+      // 0.9.0: guns only fire while the trigger is held
+      if (!this.trigger) { g.cd = 0; continue; }
       let rate = G.rate;
       if (g.id === 'cork' && L >= 4) rate *= 1.3;
       if (g.id === 'pea' && L >= 2) rate *= 1.25;
       const range = G.range + (g.id === 'seed' && L >= 4 ? 3 : 0) + (g.id === 'chilli' && L >= 4 ? G.range * 0.25 : 0) + (g.id === 'spoon' && L >= 4 ? 3 : 0);
-      const t = this.nearest(this.px, this.pz, range, true);
-      if (!t) { g.cd = 0.05; continue; }
+      // at the critter under the crosshair if it is in range (the zapper's crackle jumps to one near the line), else straight ahead
+      const lk = this.lock && Math.hypot(this.lock.x - this.px, this.lock.z - this.pz) <= range + 1 ? this.lock : null;
+      const t: Tgt = (g.id === 'zap' ? (lk ?? this.aimAt(range, 0.3)) : lk) ?? this.freeAim(range);
       g.cd += 1 / rate;
       if (g.cd < 0) g.cd = 0;
       const ang = Math.atan2(t.x - this.px, t.z - this.pz);
@@ -718,8 +755,9 @@ export class Game {
   }
 
   /** The static zapper: a crackle from the muzzle to the target, then jumping on to the nearest critters. */
-  private zap(t: { x: number; z: number; y: number; e: Enemy | null; k?: Kid }, L: number): void {
+  private zap(t: Tgt, L: number): void {
     const G = GUNS.zap;
+    if (t.free) { this.hero.muzzle.getWorldPosition(v3); this.bolt(v3.clone(), new THREE.Vector3(t.x, 0.9, t.z), 0.06); this.audio.play('zap', 0.45, rand(1, 1.15)); return; }
     let dmg = G.dmg * (L >= 3 ? 1.3 : 1) * this.dmgMult;
     const jumps = 3 + (L >= 2 ? 1 : 0) + (L >= 4 ? 2 : 0);
     this.hero.muzzle.getWorldPosition(v3);
@@ -782,6 +820,10 @@ export class Game {
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff9a2a, opacity: 0.8, ...add }));
     core.position.y = ring.position.y = 0.005;
     this.sunSpot.add(spot, core, ring); this.sunSpot.visible = false; this.sunSpot.renderOrder = 5; g.add(this.sunSpot);
+    // 0.9.0: little red arrows round Biscuit's feet pointing at critters close behind him or off to the side
+    const arrow = new THREE.ConeGeometry(0.2, 0.46, 3).rotateX(Math.PI / 2).scale(1, 0.25, 1);
+    this.threatPool = new Pool(arrow, new THREE.MeshBasicMaterial({ color: 0xff3a5c, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }), 10, g);
+    this.threatPool.mesh.renderOrder = 4;
   }
 
   /** A few floaty feathers (the rubber chicken). */
@@ -893,7 +935,7 @@ export class Game {
       const dmg = GUNS.windup.dmg * (L >= 3 ? 1.3 : 1) * this.dmgMult, sp = GUNS.windup.speed * (L >= 2 ? 1.2 : 1);
       wind.cd -= dt * this.rateMult * (L >= 2 ? 1.25 : 1);
       if (wind.cd <= 0) {
-        const t = this.nearest(this.px, this.pz, GUNS.windup.range, true);
+        const t = this.trigger ? (this.lock ?? this.freeAim(8)) : null;
         if (t && this.walkers.filter(w => !w.truck).length < max) {
           wind.cd = 1 / GUNS.windup.rate; this.windN++;
           const ang = Math.atan2(t.x - this.px, t.z - this.pz);
@@ -947,7 +989,7 @@ export class Game {
     const S = this.sun;
     if (glass) {
       const L = glass.lv;
-      const t = glass.rl > 0 ? null : this.nearest(this.px, this.pz, GUNS.glass.range, true);
+      const t = glass.rl > 0 || !this.trigger ? null : this.lock && Math.hypot(this.lock.x - this.px, this.lock.z - this.pz) <= GUNS.glass.range ? this.lock : this.freeAim(6.5);
       if (t) {
         if (!S.on) { const a = Math.atan2(t.x - this.px, t.z - this.pz); S.x = this.px + Math.sin(a) * 1.2; S.z = this.pz + Math.cos(a) * 1.2; S.on = true; }
         const dx = t.x - S.x, dz = t.z - S.z, d = Math.hypot(dx, dz), v = (L >= 5 ? 9 : 6) * dt;
@@ -1027,6 +1069,20 @@ export class Game {
     const hot = (this.guns.find(g => g.id === 'glass')?.lv ?? 0) >= 4;
     for (const c of this.scorches) { const k = Math.min(1, c.t / 1.2); sp.add(c.x, 0.04, c.z, 0.55 * (0.4 + 0.6 * k), undefined, hot && c.t > 2.4 ? 0x8a3a12 : 0x3a2418); }
     sp.end();
+    // threat arrows: critters within 9 steps that are well off the aim line
+    const th = this.threatPool; th.begin();
+    if (this.phase === 'play') {
+      let n = 0;
+      for (const e of this.enemies) {
+        if (e.dead || e.spawn < 1 || n >= 10) continue;
+        const dx = e.x - this.px, dz = e.z - this.pz, d = Math.hypot(dx, dz);
+        if (d > 9 || d < 0.8) continue;
+        const a = Math.atan2(dx, dz); if (Math.abs(wrap(a - this.aimYaw)) < 0.95) continue;
+        const pulse = 1 + Math.sin(t * 10 + n) * 0.12, near = 1.25 - d / 18;
+        th.add(this.px + Math.sin(a) * 1.5, 0.12, this.pz + Math.cos(a) * 1.5, pulse * near, q.set(0, a, 0)); n++;
+      }
+    }
+    th.end();
     // the sunbeam and its spot
     const S = this.sun, on = S.k > 0.02 && this.phase !== 'menu';
     this.beam.visible = this.sunSpot.visible = on;
@@ -1038,7 +1094,7 @@ export class Game {
       const dir = sv.set(S.x - from.x, 0.08 - from.y, S.z - from.z), len = dir.length();
       this.beam.position.copy(from);
       this.beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir.divideScalar(len || 1));
-      this.beam.scale.set(1 + R * 0.4, len, 1 + R * 0.4);
+      this.beam.scale.set(0.55 + R * 0.2, len, 0.55 + R * 0.2);
       (this.beam.material as THREE.MeshBasicMaterial).opacity = 0.35 * S.k * (0.85 + Math.sin(t * 40) * 0.15);
     }
   }
@@ -2293,6 +2349,9 @@ export class Game {
   private camLook = new THREE.Vector3();
   shake(): void { this.camShake = Math.min(0.5, this.camShake + 0.22); }
 
+  /** The boss intro sweep is running (no crosshair then). */
+  introBusy(): boolean { return this.introT > 0 && this.bossOn; }
+
   private updateCamera(dt: number): void {
     const cam = this.camera;
     const fx = -Math.sin(this.camYaw), fz = -Math.cos(this.camYaw);
@@ -2300,9 +2359,11 @@ export class Game {
     const won = this.phase === 'won';
     // the camera pulls back and up for the (bigger) bosses
     this.bossCam += ((this.bossOn && !stage ? 1 : 0) - this.bossCam) * (1 - Math.exp(-dt * 1.5));
-    const dist = this.phase === 'menu' ? 4.2 + Math.sin(this.time * 0.11) * 0.35 : stage ? (won ? 5.2 : 4.4) : 7.6 + this.bossCam * 2.2, h = this.phase === 'menu' ? 1.6 + Math.sin(this.time * 0.17) * 0.15 : stage ? (won ? 2.1 : 1.5) : 4.0 + this.bossCam * 1.2;
-    let pos = v3.set(this.px - fx * dist, h, this.pz - fz * dist);
-    let look = new THREE.Vector3(this.px + fx * 4.5, 0.9, this.pz + fz * 4.5);
+    const dist = this.phase === 'menu' ? 4.2 + Math.sin(this.time * 0.11) * 0.35 : stage ? (won ? 5.2 : 4.4) : 6.0 + this.bossCam * 2.6, h = this.phase === 'menu' ? 1.6 + Math.sin(this.time * 0.17) * 0.15 : stage ? (won ? 2.1 : 1.5) : 3.3 + this.bossCam * 1.5;
+    // 0.9.0: over the shoulder in play, Biscuit a little left of the crosshair
+    const sh = stage ? 0 : 0.8 + this.bossCam * 0.4, srx = Math.cos(this.camYaw), srz = -Math.sin(this.camYaw);
+    let pos = v3.set(this.px - fx * dist + srx * sh, h, this.pz - fz * dist + srz * sh);
+    let look = new THREE.Vector3(this.px + fx * 6.5 + srx * sh * 0.5, 1.0 + this.bossCam * 0.6, this.pz + fz * 6.5 + srz * sh * 0.5);
     if (stage) { const rx = Math.cos(this.camYaw), rz = -Math.sin(this.camYaw); const side = innerWidth > 700 ? (this.phase === 'menu' ? 1.75 : 1.5) : 0; look.set(this.px - rx * side, won ? 1.3 : 0.95, this.pz - rz * side); }
     if (this.introT > 0 && this.bossOn) {
       this.introT -= dt;
@@ -2316,7 +2377,7 @@ export class Game {
       if (this.introT <= 0) this.camYaw = Math.atan2(-(bx - this.px), -(bz - this.pz));
     }
     if (this.camOverride) { pos = this.camOverride.pos; look = this.camOverride.look; }
-    const k = 1 - Math.exp(-dt * (this.introT > 0 ? 6 : stage ? 3 : 12));
+    const k = 1 - Math.exp(-dt * (this.introT > 0 ? 6 : stage ? 3 : 20));
     this.camPos.lerp(pos, k); this.camLook.lerp(look, k);
     // keep the camera inside the clearing's grass wall (and the clutter round the house rooms): pull it in and up
     const cr = Math.hypot(this.camPos.x, this.camPos.z), lim = ARENA_R + 0.5;
