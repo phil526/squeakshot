@@ -102,3 +102,9 @@ Toy Room (Mister Springles), Bathroom (Admiral Quackers), Basement (King Dustbun
 - Input: attachAim (was attachDrag): mouse click = pointer lock + trigger (movementX x 0.0024, jumps over 250 px ignored; losing the lock = pause; lock released whenever input is disabled); without a lock, drag with the button held aims. Fire action J/F (remappable list). Pad: right stick aim (curve ^1.7), RT or X shoot, A/LB/RB/LT roll; Edge-on-Xbox GamepadRightTrigger/GamepadX held as keys. Touch: FIRE button (yellow) holds the trigger and aims when dragged; right-half drag still aims; ROLL moved left of it.
 - Camera over the right shoulder (dist 6, h 3.3, shoulder 0.8; boss +2.6/+1.5/+0.4), follows at 20/s. Crosshair div (.cross, pink + tight when locked) on the projected game.aimPoint; hidden during the boss intro (game.introBusy()). threatPool: red arrows at Biscuit's feet toward critters within 9 that are over 0.95 rad off the aim.
 - ?bot turns the aim onto the nearest target and holds the trigger, so all the old test scripts still work (bossrun beat meadow 63 s, kitchen 41 s).
+
+## 0.9.1 (16 Dec 2026): harder enemies
+Philip: "Make the enemies a little bit harder, increase difficulty at least 20%".
+- `HARD` table in src/data.ts multiplies everything: critter hp x1.2, speed x1.12, all damage Biscuit takes x1.2 (applied in `hurt()`), critters per wave x1.15 (same wave time, so they arrive faster), Spitzy fire gap x0.8, boss time between moves x0.85.
+- Boss hp raised 20% in AREAS (5820/6900/7980/9120/10200/11580); boss kids and shields scale off it.
+- Tune difficulty from that one table from now on.

@@ -3,7 +3,7 @@
 // Sir Wobblesworth on the last. Rendering lives in src/render; this file owns the rules, the camera and the flow.
 
 import * as THREE from 'three';
-import { KINDS, WAVES, AREAS, BOSS_WAVE, GUNS, PERKS, MAX_GUNS, MAX_GUN_LV, areaIndex, magOf, type AreaKey, type AreaDef, type BossDef, type Kind, type GunId, type PerkId } from './data';
+import { KINDS, WAVES, HARD, AREAS, BOSS_WAVE, GUNS, PERKS, MAX_GUNS, MAX_GUN_LV, areaIndex, magOf, type AreaKey, type AreaDef, type BossDef, type Kind, type GunId, type PerkId } from './data';
 import { ARENA_R, type World } from './render/world';
 import { MouseModel, type Hero } from './render/mouse';
 import { Critters } from './render/critters';
@@ -1233,7 +1233,7 @@ export class Game {
         break;
       }
     }
-    const hp = K.hp * this.A.hp * (1 + (this.wave - 1) * 0.12);
+    const hp = K.hp * HARD.hp * this.A.hp * (1 + (this.wave - 1) * 0.12);
     Game.see(kind);
     this.enemies.push({ kind, x: x!, z: z!, y: 0, vx: 0, vz: 0, hp, max: hp, r: K.r, yaw: 0, t: Math.random() * 10, flash: 0, spawn: 0, cd: rand(1.5, 3), acorn: 0, dead: false, kx: 0, kz: 0, spin: 0, spinV: 0, stun: 0, burn: 0, burnD: 0, burnT: 0, fear: 0, air: 0, airV: 0 });
     this.fx.puff(x!, 0.3, z!, K.r * 1.2, 0xfff6ea, 0.4, 0.4);
@@ -1241,7 +1241,7 @@ export class Game {
 
   private hurt(n: number): void {
     if (this.inv > 0 || this.roll >= 0 || this.god || this.hp <= 0) return;
-    this.hp -= n; this.inv = 0.7; this.hurtT = 0.45;
+    this.hp -= n * HARD.dmg; this.inv = 0.7; this.hurtT = 0.45;
     this.audio.play('hurt', 0.7); this.input.rumble(0.6, 0.3, 150); this.hooks.shake();
     if (this.hp <= 0) { this.hp = 0; this.slowMo = 0.3; this.slowT = 1.2; this.endT = 1.4; this.audio.play('lose', 0.7); this.audio.music(null); }
   }
@@ -1265,7 +1265,7 @@ export class Game {
       // a stagger: the big ones stop dead for a moment after a heavy hit
       if (e.stun > 0) { e.stun -= dt; e.x += e.kx * dt; e.z += e.kz * dt; e.kx *= Math.exp(-dt * 8); e.kz *= Math.exp(-dt * 8); continue; }
       let dx = this.px - e.x, dz = this.pz - e.z; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
-      let sp = K.speed * (1 + (this.wave - 1) * 0.02);
+      let sp = K.speed * HARD.speed * (1 + (this.wave - 1) * 0.02);
       let mx = dx, mz = dz;
       if (e.kind === 'gummy' || e.kind === 'mini') sp *= 0.55 + Math.abs(Math.sin(e.t * 5)) * 0.9;
       if (e.kind === 'buzz') { const s = Math.sin(e.t * 3) * 0.8; mx = dx - dz * s; mz = dz + dx * s; }
@@ -1273,7 +1273,7 @@ export class Game {
         if (d < 8) { mx = -dx; mz = -dz; sp *= 0.8; } else if (d < 12) { mx = -dz; mz = dx; sp *= 0.5; }
         e.cd -= dt;
         if (e.cd <= 0 && d < 16) {
-          e.cd = rand(2.2, 3.2);
+          e.cd = rand(2.2, 3.2) * HARD.spit;
           const s = 9;
           this.shots.push({ kind: 'spit', x: e.x + dx * 0.6, y: 0.5, z: e.z + dz * 0.6, vx: dx * s, vz: dz * s, vy: 0, dmg: 7, life: 2.2, r: 0.25, pierce: 0, hits: [], foe: true, blast: 0, s: 0.22 });
           this.audio.play('spit', 0.4);
@@ -1383,7 +1383,7 @@ export class Game {
     if (this.wave === BOSS_WAVE) { this.startBoss(); return; }
     const W = WAVES[this.wave - 1];
     const q: Kind[] = [];
-    for (const [k, n] of Object.entries(W.mix) as [Kind, number][]) for (let i = 0; i < n; i++) q.push(k);
+    for (const [k, n] of Object.entries(W.mix) as [Kind, number][]) for (let i = 0; i < Math.round(n * HARD.count); i++) q.push(k);
     for (let i = q.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [q[i], q[j]] = [q[j], q[i]]; }
     // big ones come in the second half
     q.sort((a, b) => (a === 'bruiser' ? 1 : 0) - (b === 'bruiser' ? 1 : 0));
@@ -1631,7 +1631,7 @@ export class Game {
         this.bossX += dx / d * sp * dt; this.bossZ += dz / d * sp * dt;
         this.bossY = Math.abs(Math.sin(this.bossT * 4)) * 0.3;
         if (d < R + 0.5) this.hurt(18);
-        if (this.bossT > [3, 2.4, 1.9][ph - 1] && this.introT <= 0) this.pickMove();
+        if (this.bossT > [3, 2.4, 1.9][ph - 1] * HARD.bossPace && this.introT <= 0) this.pickMove();
         break;
       }
       case 'roar': {
