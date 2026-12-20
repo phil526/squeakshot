@@ -166,7 +166,7 @@ export class Input {
 
   private firstPad(): Gamepad | null {
     let pads: (Gamepad | null)[] = [];
-    try { pads = navigator.getGamepads ? [...navigator.getGamepads()] : []; } catch { return null; }
+    try { pads = navigator.getGamepads ? [...((globalThis as typeof globalThis & { TrocaderoPad?: { read(): ReturnType<Navigator['getGamepads']> } }).TrocaderoPad?.read() ?? navigator.getGamepads())] : []; } catch { return null; }
     let any: Gamepad | null = null;
     for (const g of pads) { if (!g || !g.connected || g.buttons.length < 4) continue; if (g.mapping === 'standard') return g; any ??= g; }
     return any;
@@ -207,7 +207,7 @@ export class Input {
       if (this.captureKey) {
         if (hit(PAD.b)) { act(); const fn = this.captureKey; this.captureKey = null; fn('Escape'); }
       } else if (this.enabled) {
-        if (hit(PAD.a) || hit(PAD.rb) || hit(PAD.lb) || hit(PAD.lt)) { this.rollEdge = true; act(); }
+        if (hit(PAD.a) || hit(PAD.b) || hit(PAD.rb) || hit(PAD.lb) || hit(PAD.lt)) { this.rollEdge = true; act(); }
         if (hit(PAD.menu) || hit(PAD.y) || (down(PAD.ls) && down(PAD.rs) && (hit(PAD.ls) || hit(PAD.rs)))) { act(); this.onPause(); }
       } else {
         let go: PadNav | '' = '';
